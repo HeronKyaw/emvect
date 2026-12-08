@@ -39,7 +39,7 @@ External contributions submitted via Pull Requests are reviewed by a maintainer 
 - **Windows (`x64`):** `Emvect_<version>_x64-setup.exe` (NSIS) and `Emvect_<version>_x64_en-US.msi` (WiX)
 - **macOS (`aarch64` & `x64`):** `Emvect_<version>_aarch64.dmg` (Apple Silicon), `Emvect_<version>_x64.dmg` (Intel), and `.app.tar.gz` updater bundles
 - **Linux (`x64`):** `Emvect_<version>_amd64.AppImage` (universal), `Emvect-<version>-1.x86_64.rpm` (Fedora/RHEL), and `Emvect_<version>_amd64.deb` (Ubuntu/Debian)
-- **Auto-Updater Metadata:** `latest.json` & `.sig` — Ed25519-signed Tauri auto-updater manifest covering all supported desktop targets
+- **Auto-Updater Metadata:** `latest.json` — Tauri auto-updater manifest with embedded Ed25519 signatures covering all supported desktop targets
 
 ### Not Bundled by Emvect
 Emvect **does not** bundle third-party database binaries inside its installers. Local Tier 1 engines (Qdrant, Chroma, PostgreSQL + pgvector, Meilisearch, SurrealDB, Elasticsearch, OpenSearch, MariaDB 11.8 Vector, and DuckDB + vss) are downloaded on demand by the user directly from their official upstream HTTPS release URLs listed in `manifests/engines.json`, and every download is verified against its pinned SHA-256 checksum before extraction.
