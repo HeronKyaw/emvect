@@ -160,7 +160,7 @@ export function App() {
       isTauriRuntime() && useAppStore.getState().onboardingCompleted
         ? statusPromise.then(() => {
             if (!active) return;
-            const ver = useAppStore.getState().appStatus?.app_version ?? "0.2.0-beta.1";
+            const ver = useAppStore.getState().appStatus?.app_version ?? "0.2.0";
             return useUpdaterStore
               .getState()
               .checkForUpdates(ver, { silent: true });

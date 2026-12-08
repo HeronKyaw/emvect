@@ -3,6 +3,28 @@
 All notable changes to Emvect (formerly EmbedBay) are documented in this file.
 Release notes for each tagged build are automatically extracted from the matching version section below and included in both the GitHub Release and the in-app updater feed (`latest.json`).
 
+## v0.2.0
+
+### Breaking Changes & Rebrand
+- **Renamed EmbedBay → Emvect (`com.emvect.app`):** Updated the application name, bundle identifier, executables, installers, and repository links to **Emvect** (`HeronKyaw/emvect`).
+- **Guided Full-Screen Migration from EmbedBay:** Existing EmbedBay users upgrading to Emvect are greeted with a full-screen confirmation and live progress screen that automatically moves `app.db`, downloaded engines (`bin/`), local vector database instances (`instances/`), and manifests from `com.embedbay.app` → `com.emvect.app`, rewrites stored paths, migrates OS Keyring credentials and Windows Startup registration, and cleans up the legacy folder on completion.
+- **New `emvect` Internal Database Naming:** Newly created DuckDB, SQLite-vec, LanceDB, MariaDB, SurrealDB, Elasticsearch, and OpenSearch instances use `emvect` metadata/namespace/cluster naming, while migrated EmbedBay instances automatically upgrade or preserve compatibility with zero data loss.
+
+### What's New
+- **macOS & Linux Desktop Support:** Added native Apple Silicon (`aarch64`) & Intel (`x64`) macOS builds (`.dmg`, `.app`) and Linux `x64` builds (`AppImage`, `.deb`, `.rpm`) with POSIX process-group lifecycle management, macOS overlay titlebar + Dock reopen handling, OS-native credential storage (macOS Keychain & Linux Secret Service), and platform-aware keyboard shortcuts (`⌘` on macOS, `Ctrl` on Windows/Linux).
+- **Create Collection Guidance & Smart Presets:** Added quick numeric dimension pills (`384`, `768`, `1024`, `1536`, `3072`), an inline **From profile…** Embedding Profile matcher (auto-filled from your default profile), a 3-option **Distance Metric** selector (`Cosine`, `Dot Product`, `Euclidean (L2)`) with live contextual explanations, engine-specific dynamic-dimension notices for Chroma/Weaviate, and a collapsible **"Guide: What should I pick?"** cheat sheet with clickable model-dimension rows.
+- **Weaviate & Redis Stack Local Providers:** Added native local runtime providers for Weaviate and Redis Stack on macOS and Linux.
+- **Engine Store OS & Architecture Badges:** Added OS and architecture compatibility badges with tooltips across Engine Store cards and Engine Detail pages, while clearly marking platform-specific engines.
+- **Branded 2× HiDPI Windows Installer Assets:** Added `scripts/generate-installer-assets.ps1` and updated NSIS/WiX installer branding assets (`sidebar.bmp`, `header.bmp`, `dialog.bmp`, `banner.bmp`) with HiDPI `FitControl` scaling and right-aligned header branding.
+- **Opt-In Pre-release Updates Channel & Terms & Conditions:** Added a **Try Pre-release Versions** toggle in **Settings → About → Software Updates** gated behind an explicit **Pre-release Program Terms & Conditions** dialog, with channel-aware background tray checks and Ed25519-verified delivery.
+
+### Bug Fixes
+- **Archive Extraction Hardening:** Preserved Unix executable permissions and safe internal symlinks in `.zip` and `.tar.gz` engine archives, added safe internal hard-link handling, and blocked escaping symlink/hard-link paths.
+- **Unix Engine Initialization:** Passed `--auth-root-authentication-method=normal` to `mariadb-install-db` on Unix for local TCP root access, and configured instance-local Unix sockets for MariaDB and PostgreSQL.
+- **Remote Connection Deletion Guard:** Added an explicit confirmation dialog before deleting remote vector database connections in Explorer.
+- **Nested Dialog Close Isolation:** Stopped nested `<dialog>` close/cancel events from bubbling to outer modal dialogs such as Settings.
+- **Cleaner Release Assets:** Automatically removes redundant `.sig` assets from GitHub Releases once Ed25519 signatures are embedded in `latest.json`.
+
 ## v0.2.0-beta.2
 
 ### What's New

@@ -35,7 +35,7 @@ export async function getPlatformInfo(): Promise<PlatformInfo> {
 export async function getAppStatus(): Promise<AppStatus> {
   if (!isTauriRuntime()) {
     return {
-      app_version: "0.2.0-beta.1",
+      app_version: "0.2.0",
       platform: {
         os: "browser",
         arch: "x86_64",
