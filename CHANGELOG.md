@@ -3,6 +3,19 @@
 All notable changes to Emvect (formerly EmbedBay) are documented in this file.
 Release notes for each tagged build are automatically extracted from the matching version section below and included in both the GitHub Release and the in-app updater feed (`latest.json`).
 
+## v0.2.1
+
+### What's New
+- **Top-Bar Notifications Center:** Added an anchored Notifications popover in the top bar with an unread badge, persistent filter tabs (`all`, `error`, `success`, `info`), always-visible **Read all** and **Clear** controls, one-click message copy, and direct links from error notifications to Debug Logs.
+- **Persistent Debug Logging & Error Boundary:** Added opt-in Debug Logging with a live log viewer and management controls in **Settings → Diagnostics**, plus a React crash `ErrorBoundary` and global uncaught error capture.
+- **Faster Bounded Embedding Visualizer:** Added Rust-side `project_collection_sample` pagination that strips raw float vectors from IPC payloads, along with interactive sample-size slider/apply controls and improved scatter plot legend UX.
+- **Cancellable Document Ingestion Scanning:** Added live directory scan progress, configurable file size limits and excluded folders, oversized/unreadable file skipping, and cancel controls for both chunk preview and ingestion.
+- **Live Download & Task ETAs:** Added real-time remaining time (`ETA`) estimates for engine downloads, app updates, and active transfer/ingestion jobs.
+- **Inline Form Validation:** Added engine-specific collection name validation rules in Create Collection, inline Extra JSON validation in Remote Connections, and inline dimension validation in Embedding Profiles.
+
+### Maintenance & Security
+- **Dependency Updates & Cargo Audit Config:** Upgraded `rusqlite` (`0.43`), `zip` (`9`), and `mysql_async` (`0.37`), and added `.cargo/audit.toml` advisory tracking.
+
 ## v0.2.0
 
 ### Breaking Changes & Rebrand

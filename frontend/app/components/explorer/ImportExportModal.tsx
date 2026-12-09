@@ -1,12 +1,16 @@
 import * as React from "react";
+import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
+  AlertTriangle,
   Download,
   FileText,
+  Filter,
   FolderOpen,
   Loader2,
   Minimize2,
   Sparkles,
+  Square,
   Upload,
   X,
 } from "lucide-react";
@@ -16,6 +20,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { isTauriRuntime } from "@/ipc/system";
 import {
+  cancelDocumentIngest,
+  cancelDocumentPreview,
   exportRecords,
   exportSearchResults,
   importRecords,
@@ -23,8 +29,11 @@ import {
   previewDocumentChunks,
   type ChunkStrategy,
   type DocumentChunkPreview,
+  type IngestScanProgressEvent,
   type TransferFormat,
 } from "@/ipc/transfer";
+import { debugLog } from "@/lib/debugLog";
+import { estimateEtaSeconds, formatBytes, formatEta } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useTabsStore } from "@/stores/useTabsStore";
 import { useTransferStore } from "@/stores/useTransferStore";
@@ -76,17 +85,43 @@ export function ImportExportModal({
     React.useState<ChunkStrategy>("markdown_headers");
   const [chunkSize, setChunkSize] = React.useState(800);
   const [chunkOverlap, setChunkOverlap] = React.useState(120);
+  const [maxFileSizeMb, setMaxFileSizeMb] = React.useState(2);
+  const [excludeDirsText, setExcludeDirsText] = React.useState("");
+  const [showScanFilters, setShowScanFilters] = React.useState(false);
   const [docProfileId, setDocProfileId] = React.useState("");
   const [chunkPreview, setChunkPreview] =
     React.useState<DocumentChunkPreview | null>(null);
   const [previewing, setPreviewing] = React.useState(false);
+  const [scanProgress, setScanProgress] =
+    React.useState<IngestScanProgressEvent | null>(null);
+  const [cancellingIngest, setCancellingIngest] = React.useState(false);
   const wasOpenRef = React.useRef(false);
+  const previewReqIdRef = React.useRef(0);
+
+  const parsedExcludeDirs = React.useMemo(
+    () =>
+      excludeDirsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [excludeDirsText],
+  );
 
   const busy = activeJob !== null;
   const progress = activeJob?.progress ?? null;
   const progressPercent =
     progress && progress.total > 0
       ? Math.min(100, Math.max(0, (progress.processed / progress.total) * 100))
+      : null;
+  const progressEta =
+    activeJob && progress && progress.total > 0
+      ? formatEta(
+          estimateEtaSeconds(
+            progress.processed,
+            progress.total,
+            activeJob.startedAt,
+          ),
+        )
       : null;
 
   React.useEffect(() => {
@@ -111,8 +146,40 @@ export function ImportExportModal({
     }
   }, [open, docProfileId, embeddingProfiles]);
 
+  React.useEffect(() => {
+    if (!open || !isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<IngestScanProgressEvent>("ingest-scan-progress", (evt) => {
+      if (!disposed) {
+        setScanProgress(evt.payload);
+      }
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [open]);
+
+  const handleCancelScan = React.useCallback(() => {
+    previewReqIdRef.current += 1;
+    setPreviewing(false);
+    setScanProgress(null);
+    if (isTauriRuntime()) {
+      void cancelDocumentPreview().catch(() => {});
+    }
+  }, []);
+
   const handleDialogOpenChange = React.useCallback(
     (nextOpen: boolean) => {
+      if (!nextOpen && previewing) {
+        handleCancelScan();
+      }
       if (open && !nextOpen && useTransferStore.getState().activeJob) {
         toast.info(
           "Running in background",
@@ -121,7 +188,7 @@ export function ImportExportModal({
       }
       onOpenChange(nextOpen);
     },
-    [open, onOpenChange],
+    [open, onOpenChange, previewing, handleCancelScan],
   );
 
   const refreshChunkPreview = React.useCallback(
@@ -130,26 +197,40 @@ export function ImportExportModal({
       strategy: ChunkStrategy,
       size: number,
       overlap: number,
+      maxMb: number,
+      excludeDirs: string[],
     ) => {
       if (paths.length === 0 || !isTauriRuntime()) {
         setChunkPreview(null);
+        setScanProgress(null);
         return;
       }
+      const reqId = ++previewReqIdRef.current;
       setPreviewing(true);
+      setScanProgress(null);
       try {
         const res = await previewDocumentChunks(paths, {
           strategy,
           chunk_size: Math.max(64, size),
           chunk_overlap: Math.max(0, overlap),
+          max_file_bytes: Math.max(0, Math.round(maxMb * 1024 * 1024)),
+          exclude_dirs: excludeDirs,
         });
-        setChunkPreview(res);
+        if (reqId === previewReqIdRef.current) {
+          setChunkPreview(res);
+        }
       } catch (err: unknown) {
-        toast.error(
-          "Chunk preview failed",
-          err instanceof Error ? err.message : String(err),
-        );
+        if (reqId !== previewReqIdRef.current) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg !== "Scan cancelled") {
+          debugLog.error("ingest", "Chunk preview failed", msg);
+          toast.error("Chunk preview failed", msg);
+        }
       } finally {
-        setPreviewing(false);
+        if (reqId === previewReqIdRef.current) {
+          setPreviewing(false);
+          setScanProgress(null);
+        }
       }
     },
     [],
@@ -163,10 +244,21 @@ export function ImportExportModal({
         chunkStrategy,
         chunkSize,
         chunkOverlap,
+        maxFileSizeMb,
+        parsedExcludeDirs,
       );
-    }, 200);
+    }, 400);
     return () => window.clearTimeout(t);
-  }, [mode, docPaths, chunkStrategy, chunkSize, chunkOverlap, refreshChunkPreview]);
+  }, [
+    mode,
+    docPaths,
+    chunkStrategy,
+    chunkSize,
+    chunkOverlap,
+    maxFileSizeMb,
+    parsedExcludeDirs,
+    refreshChunkPreview,
+  ]);
 
   const handleBrowsePath = async () => {
     if (!isTauriRuntime()) return;
@@ -257,6 +349,7 @@ export function ImportExportModal({
         collection: jobCollection,
         readOnly,
       });
+      setCancellingIngest(false);
       try {
         const res = await ingestDocuments(
           jobTarget,
@@ -266,22 +359,37 @@ export function ImportExportModal({
             strategy: chunkStrategy,
             chunk_size: Math.max(64, chunkSize),
             chunk_overlap: Math.max(0, chunkOverlap),
+            max_file_bytes: Math.max(0, Math.round(maxFileSizeMb * 1024 * 1024)),
+            exclude_dirs: parsedExcludeDirs,
           },
           docProfileId,
         );
-        toast.success(
-          `Ingested ${res.chunks_ingested} chunk(s) from ${res.files_processed} file(s)`,
-          res.failed > 0 ? `${res.failed} failed` : undefined,
-        );
+        if (res.cancelled) {
+          toast.info(
+            "Document ingestion cancelled",
+            `Ingested ${res.chunks_ingested} chunk(s) from ${res.files_processed} file(s) before stopping.`,
+          );
+        } else {
+          const notes: string[] = [];
+          if (res.failed > 0) notes.push(`${res.failed} failed`);
+          if (res.skipped_files && res.skipped_files > 0) {
+            notes.push(`${res.skipped_files} skipped`);
+          }
+          toast.success(
+            `Ingested ${res.chunks_ingested} chunk(s) from ${res.files_processed} file(s)`,
+            notes.length > 0 ? notes.join(" · ") : undefined,
+          );
+        }
         onImported?.(jobConnKey, jobTarget, jobCollection);
         clearJob(jobId);
         onOpenChange(false);
       } catch (err: unknown) {
         clearJob(jobId);
-        toast.error(
-          "Document ingestion failed",
-          err instanceof Error ? err.message : String(err),
-        );
+        const msg = err instanceof Error ? err.message : String(err);
+        debugLog.error("ingest", "Document ingestion failed", msg);
+        toast.error("Document ingestion failed", msg);
+      } finally {
+        setCancellingIngest(false);
       }
       return;
     }
@@ -438,6 +546,7 @@ export function ImportExportModal({
                 <button
                   type="button"
                   onClick={() => {
+                    handleCancelScan();
                     setDocPaths([]);
                     setChunkPreview(null);
                   }}
@@ -446,7 +555,48 @@ export function ImportExportModal({
                   Clear ({docPaths.length})
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setShowScanFilters((v) => !v)}
+                className="ml-auto inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <Filter className="h-3 w-3" />
+                Scan Filters
+              </button>
             </div>
+
+            {showScanFilters && (
+              <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:grid-cols-[140px_1fr]">
+                <div>
+                  <label className="mb-1 block text-[10px] text-[var(--text-muted)]">
+                    Max File Size (MB)
+                  </label>
+                  <input
+                    type="number"
+                    min={0.1}
+                    max={100}
+                    step={0.5}
+                    value={maxFileSizeMb}
+                    onChange={(e) =>
+                      setMaxFileSizeMb(Math.max(0.1, Number(e.target.value) || 2))
+                    }
+                    className="h-8 w-full rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-[var(--text-muted)]">
+                    Exclude Extra Folders (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={excludeDirsText}
+                    onChange={(e) => setExcludeDirsText(e.target.value)}
+                    placeholder="e.g. archive, fixtures, generated"
+                    className="h-8 w-full rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+            )}
 
             {docPaths.length > 0 && (
               <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2">
@@ -537,6 +687,41 @@ export function ImportExportModal({
               </select>
             </div>
 
+            {/* Large Folder Advisory */}
+            {chunkPreview &&
+              !previewing &&
+              (chunkPreview.total_files > 200 ||
+                (chunkPreview.total_bytes ?? 0) > 10 * 1024 * 1024 ||
+                chunkPreview.total_chunks > 2000 ||
+                chunkPreview.scan_truncated) && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning)]/10 p-3 text-[11px] text-[var(--text-primary)]">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warning)]" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="font-semibold">
+                      Large directory detected ({chunkPreview.total_files.toLocaleString()} docs
+                      {chunkPreview.total_bytes
+                        ? ` · ${formatBytes(chunkPreview.total_bytes)}`
+                        : ""}
+                      )
+                    </div>
+                    <p className="text-[var(--text-secondary)]">
+                      Estimated{" "}
+                      <span className="font-mono font-semibold text-[var(--text-primary)]">
+                        {chunkPreview.is_estimated ? "~" : ""}
+                        {chunkPreview.total_chunks.toLocaleString()} chunks
+                      </span>{" "}
+                      will be embedded. For faster results and lower API/CPU usage,
+                      consider selecting a specific{" "}
+                      <code className="font-mono">docs/</code> subfolder or adding
+                      exclusions in Scan Filters.
+                      {chunkPreview.scan_truncated
+                        ? " (Preview scan capped at 50,000 files.)"
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+              )}
+
             {/* Live Chunk Preview */}
             <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -544,21 +729,41 @@ export function ImportExportModal({
                   Chunk Preview
                 </span>
                 {previewing ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    Chunking...
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[var(--text-secondary)]">
+                      <Loader2 className="h-3 w-3 animate-spin text-[var(--accent-primary)]" />
+                      {scanProgress
+                        ? `${scanProgress.phase === "chunking" ? "Sampling" : "Scanning"}... ${scanProgress.dirs_scanned.toLocaleString()} dirs · ${scanProgress.files_found.toLocaleString()} docs (${formatBytes(scanProgress.total_bytes)})`
+                        : "Scanning folders..."}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCancelScan}
+                      className="rounded border border-[var(--status-error)]/40 bg-[var(--status-error)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--status-error)] hover:bg-[var(--status-error)]/20 cursor-pointer"
+                    >
+                      Cancel Scan
+                    </button>
+                  </div>
                 ) : chunkPreview ? (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge variant="default" className="font-mono text-[10px]">
-                      {chunkPreview.total_files} file(s)
+                      {chunkPreview.total_files.toLocaleString()} file(s)
                     </Badge>
                     <Badge variant="accent" className="font-mono text-[10px]">
-                      {chunkPreview.total_chunks} chunks
+                      {chunkPreview.is_estimated ? "~" : ""}
+                      {chunkPreview.total_chunks.toLocaleString()} chunks
                     </Badge>
                     <Badge variant="ai" className="font-mono text-[10px]">
                       Avg {chunkPreview.avg_chunk_length} chars
                     </Badge>
+                    {((chunkPreview.skipped_oversized ?? 0) > 0 ||
+                      (chunkPreview.skipped_unreadable ?? 0) > 0) && (
+                      <Badge variant="default" className="font-mono text-[10px]">
+                        Skipped{" "}
+                        {(chunkPreview.skipped_oversized ?? 0) +
+                          (chunkPreview.skipped_unreadable ?? 0)}
+                      </Badge>
+                    )}
                   </div>
                 ) : null}
               </div>
@@ -751,6 +956,7 @@ export function ImportExportModal({
                   {progressPercent != null
                     ? ` (${Math.round(progressPercent)}%)`
                     : ""}
+                  {progressEta ? ` · ${progressEta}` : ""}
                 </span>
               )}
             </div>
@@ -771,6 +977,22 @@ export function ImportExportModal({
         )}
 
         <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
+          {busy && activeJob?.kind === "documents" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={cancellingIngest}
+              onClick={() => {
+                setCancellingIngest(true);
+                void cancelDocumentIngest().catch(() => {});
+              }}
+              className="mr-auto border-[var(--status-error)]/40 text-[var(--status-error)] hover:bg-[var(--status-error)]/10"
+            >
+              <Square className="h-3 w-3" />
+              {cancellingIngest ? "Stopping..." : "Stop Ingestion"}
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"

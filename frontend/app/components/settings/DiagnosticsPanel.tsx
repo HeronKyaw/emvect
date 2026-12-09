@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  Bug,
   CheckCircle2,
   ClipboardCopy,
   Database,
@@ -9,14 +10,24 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { getDiagnostics, openDataPath } from "@/ipc/system";
+import {
+  clearDebugLogs,
+  getDebugLogs,
+  getDiagnostics,
+  isTauriRuntime,
+  openDataPath,
+  setDebugLogging,
+} from "@/ipc/system";
+import { debugLog } from "@/lib/debugLog";
 import { formatBytes, formatRamMb, formatUptime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { DiagnosticsReport } from "@/types/system";
+import { useAppStore } from "@/stores/useAppStore";
+import type { DebugLogEntry, DiagnosticsReport } from "@/types/system";
 
 function clampPercent(val: number): number {
   if (!Number.isFinite(val)) return 0;
@@ -96,9 +107,103 @@ function StatTile({
 }
 
 export function DiagnosticsPanel() {
+  const appStatus = useAppStore((s) => s.appStatus);
+  const setAppStatus = useAppStore((s) => s.setAppStatus);
+
   const [report, setReport] = React.useState<DiagnosticsReport | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [debugBusy, setDebugBusy] = React.useState(false);
+  const [logs, setLogs] = React.useState<DebugLogEntry[]>([]);
+  const [logsLoading, setLogsLoading] = React.useState(false);
+  const [logLevelFilter, setLogLevelFilter] = React.useState<string>("all");
+  const [logSearch, setLogSearch] = React.useState("");
+
+  const debugEnabled = Boolean(appStatus?.debug_logging_enabled);
+
+  const loadLogs = React.useCallback(async () => {
+    setLogsLoading(true);
+    try {
+      const entries = isTauriRuntime()
+        ? await getDebugLogs(300)
+        : debugLog.getLocalEntries();
+      setLogs(entries);
+    } catch {
+      setLogs(debugLog.getLocalEntries());
+    } finally {
+      setLogsLoading(false);
+    }
+  }, []);
+
+  const handleToggleDebugLogging = async () => {
+    if (debugBusy) return;
+    setDebugBusy(true);
+    try {
+      const confirmed = await setDebugLogging(!debugEnabled);
+      if (appStatus) {
+        setAppStatus({ ...appStatus, debug_logging_enabled: confirmed });
+      }
+      toast.success(
+        confirmed ? "Debug logging enabled" : "Debug logging disabled",
+        confirmed
+          ? "Verbose IPC, scan, and visualizer events are now written to emvect-debug.log."
+          : "Errors and crashes will still be recorded automatically.",
+      );
+      await loadLogs();
+    } catch (err: unknown) {
+      toast.error(
+        "Failed to update debug logging",
+        err instanceof Error ? err.message : String(err),
+      );
+    } finally {
+      setDebugBusy(false);
+    }
+  };
+
+  const handleClearLogs = async () => {
+    try {
+      await clearDebugLogs();
+      debugLog.clearLocalEntries();
+      setLogs([]);
+      toast.success("Debug logs cleared");
+    } catch (err: unknown) {
+      toast.error(
+        "Failed to clear debug logs",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  };
+
+  const handleCopyLogs = async () => {
+    const formatted = filteredLogs
+      .map((entry) => {
+        const ts = new Date(entry.timestamp_ms).toISOString();
+        const details = entry.details ? `\n  ${entry.details}` : "";
+        return `[${ts}] [${entry.level.toUpperCase()}] [${entry.source}] ${entry.message}${details}`;
+      })
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(formatted || "(No debug log entries)");
+      toast.success("Debug logs copied to clipboard");
+    } catch {
+      toast.error("Failed to copy debug logs");
+    }
+  };
+
+  const filteredLogs = React.useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    return logs.filter((entry) => {
+      if (logLevelFilter !== "all" && entry.level !== logLevelFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        entry.message.toLowerCase().includes(q) ||
+        entry.source.toLowerCase().includes(q) ||
+        (entry.details?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [logs, logLevelFilter, logSearch]);
 
   const loadDiagnostics = React.useCallback(async (manual = false) => {
     setLoading(true);
@@ -121,7 +226,8 @@ export function DiagnosticsPanel() {
 
   React.useEffect(() => {
     void loadDiagnostics();
-  }, [loadDiagnostics]);
+    void loadLogs();
+  }, [loadDiagnostics, loadLogs]);
 
   const handleCopyReport = async () => {
     if (!report) return;
@@ -380,6 +486,169 @@ export function DiagnosticsPanel() {
                   Updated {report.manifest.updated_at}
                 </div>
               </div>
+            </div>
+          </section>
+
+          {/* Debug Logging & Application Logs */}
+          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                  <Bug className="h-4 w-4 text-[var(--accent-ai)]" />
+                  Debug Mode &amp; Application Logs
+                  <Badge variant={debugEnabled ? "running" : "default"}>
+                    {debugEnabled ? "Debug On" : "Errors Only"}
+                  </Badge>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  Errors and UI crashes are always captured. Enable Debug Mode to
+                  record verbose scan, IPC, and 2D/3D visualizer traces to{" "}
+                  <code className="font-mono text-[11px]">emvect-debug.log</code>.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={debugEnabled}
+                aria-label="Toggle Debug Logging Mode"
+                disabled={debugBusy}
+                onClick={() => void handleToggleDebugLogging()}
+                className={cn(
+                  "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:opacity-50 cursor-pointer",
+                  debugEnabled
+                    ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]"
+                    : "border-[var(--border-strong)] bg-[var(--bg-canvas)]",
+                )}
+              >
+                <span
+                  className={cn(
+                    "inline-block h-4 w-4 transform rounded-full transition-transform",
+                    debugEnabled
+                      ? "translate-x-6 bg-slate-950"
+                      : "translate-x-1 bg-[var(--text-muted)]",
+                  )}
+                />
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
+                {(["all", "error", "warn", "info", "debug"] as const).map(
+                  (lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setLogLevelFilter(lvl)}
+                      className={cn(
+                        "rounded px-2 py-0.5 capitalize cursor-pointer",
+                        logLevelFilter === lvl
+                          ? "bg-[var(--bg-elevated)] font-semibold text-[var(--text-primary)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+                      )}
+                    >
+                      {lvl}
+                    </button>
+                  ),
+                )}
+              </div>
+
+              <input
+                type="text"
+                value={logSearch}
+                onChange={(e) => setLogSearch(e.target.value)}
+                placeholder="Filter logs..."
+                className="h-7 min-w-[140px] flex-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] focus:outline-none"
+              />
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={logsLoading}
+                onClick={() => void loadLogs()}
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${logsLoading ? "animate-spin" : ""}`}
+                />
+                Refresh
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCopyLogs()}
+              >
+                <ClipboardCopy className="h-3 w-3" />
+                Copy
+              </Button>
+              {report.paths.logs_dir && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleOpenFolder(report.paths.logs_dir)}
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  Log Dir
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={logs.length === 0}
+                onClick={() => void handleClearLogs()}
+              >
+                <Trash2 className="h-3 w-3" />
+                Clear
+              </Button>
+            </div>
+
+            <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 font-mono text-[11px]">
+              {filteredLogs.length === 0 ? (
+                <div className="py-6 text-center text-[var(--text-muted)]">
+                  No log entries matching the current filter.
+                </div>
+              ) : (
+                filteredLogs.map((entry, idx) => (
+                  <div
+                    key={`${entry.timestamp_ms}-${idx}`}
+                    className="rounded border border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]/50 px-2.5 py-1.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={cn(
+                          "rounded px-1.5 py-0.5 text-[9px] font-bold uppercase",
+                          entry.level === "error"
+                            ? "bg-[var(--status-error)]/20 text-[var(--status-error)]"
+                            : entry.level === "warn"
+                              ? "bg-[var(--status-warning)]/20 text-[var(--status-warning)]"
+                              : entry.level === "debug"
+                                ? "bg-[var(--accent-ai)]/20 text-[var(--accent-ai)]"
+                                : "bg-[var(--bg-elevated)] text-[var(--text-secondary)]",
+                        )}
+                      >
+                        {entry.level}
+                      </span>
+                      <span className="text-[10px] text-[var(--accent-secondary)]">
+                        {entry.source}
+                      </span>
+                      <span className="ml-auto text-[10px] text-[var(--text-muted)]">
+                        {new Date(entry.timestamp_ms).toLocaleTimeString()}
+                      </span>
+                    </div>
+                    <div className="mt-1 whitespace-pre-wrap break-words text-[var(--text-primary)] select-text">
+                      {entry.message}
+                    </div>
+                    {entry.details && (
+                      <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-words text-[10px] text-[var(--text-muted)] select-text">
+                        {entry.details}
+                      </pre>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </section>
 

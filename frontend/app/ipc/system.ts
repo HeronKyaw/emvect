@@ -3,6 +3,7 @@ import type {
   AppStatus,
   AppUpdateInfo,
   CloseBehavior,
+  DebugLogEntry,
   DiagnosticsReport,
   LegacyMigrationStatus,
   MigrationReport,
@@ -35,7 +36,7 @@ export async function getPlatformInfo(): Promise<PlatformInfo> {
 export async function getAppStatus(): Promise<AppStatus> {
   if (!isTauriRuntime()) {
     return {
-      app_version: "0.2.0",
+      app_version: "0.2.1",
       platform: {
         os: "browser",
         arch: "x86_64",
@@ -48,6 +49,7 @@ export async function getAppStatus(): Promise<AppStatus> {
       close_behavior: "tray",
       update_channel: "stable",
       prerelease_tnc_accepted_at: null,
+      debug_logging_enabled: false,
     };
   }
   return invoke<AppStatus>("get_app_status");
@@ -126,6 +128,7 @@ export async function getDiagnostics(): Promise<DiagnosticsReport> {
         db_path: "%LOCALAPPDATA%\\com.emvect.app\\app.db",
         bin_dir: "%LOCALAPPDATA%\\com.emvect.app\\bin",
         instances_dir: "%LOCALAPPDATA%\\com.emvect.app\\instances",
+        logs_dir: "%LOCALAPPDATA%\\com.emvect.app\\logs",
       },
     };
   }
@@ -222,4 +225,38 @@ export async function runLegacyMigration(): Promise<MigrationReport> {
 export async function skipLegacyMigration(): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke<void>("skip_legacy_migration");
+}
+
+export async function setDebugLogging(enabled: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return enabled;
+  return invoke<boolean>("set_debug_logging", { enabled });
+}
+
+export async function appendDebugLog(
+  level: string,
+  source: string,
+  message: string,
+  details?: string | null,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>("append_debug_log", {
+      level,
+      source,
+      message,
+      details: details ?? null,
+    });
+  } catch {
+    // Never throw from debug logging
+  }
+}
+
+export async function getDebugLogs(limit = 300): Promise<DebugLogEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<DebugLogEntry[]>("get_debug_logs", { limit });
+}
+
+export async function clearDebugLogs(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("clear_debug_logs");
 }

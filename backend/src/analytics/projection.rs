@@ -2,6 +2,8 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+const UMAP_PRE_PCA_DIMS: usize = 32;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectionMethod {
@@ -74,11 +76,32 @@ pub fn compute_projection(
         }
     }
 
-    let (pca_coords, explained_variance) = compute_pca_coords(&centered, n, d, out_dims);
-
-    let final_coords = match method {
-        ProjectionMethod::Pca => pca_coords,
-        ProjectionMethod::Umap => compute_umap_from_init(&centered, n, d, out_dims, &pca_coords),
+    let (final_coords, explained_variance) = match method {
+        ProjectionMethod::Pca => compute_pca_coords(&centered, n, d, out_dims),
+        ProjectionMethod::Umap => {
+            if d > UMAP_PRE_PCA_DIMS && n > 3 {
+                // Pre-reduce high-dimensional embeddings (e.g. 1536d/3072d) to 32 PCA dims
+                // before UMAP k-NN graph construction for a 30x-50x speedup.
+                let k_pre = UMAP_PRE_PCA_DIMS.min(n - 1).min(d).max(out_dims);
+                let (pre_matrix, all_explained) = compute_pca_matrix(&centered, n, d, k_pre);
+                let mut pca_init = vec![[0.0f32; 3]; n];
+                for i in 0..n {
+                    for c in 0..out_dims.min(k_pre) {
+                        let val = pre_matrix[i * k_pre + c] as f32;
+                        pca_init[i][c] = if val.is_finite() { val } else { 0.0 };
+                    }
+                }
+                let umap_coords =
+                    compute_umap_from_init(&pre_matrix, n, k_pre, out_dims, &pca_init);
+                let explained = all_explained.into_iter().take(out_dims).collect();
+                (umap_coords, explained)
+            } else {
+                let (pca_coords, explained) = compute_pca_coords(&centered, n, d, out_dims);
+                let umap_coords =
+                    compute_umap_from_init(&centered, n, d, out_dims, &pca_coords);
+                (umap_coords, explained)
+            }
+        }
     };
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
@@ -103,125 +126,115 @@ fn compute_pca_coords(
     if n <= 1 {
         return (vec![[0.0, 0.0, 0.0]; n], vec![0.0; out_dims]);
     }
-
-    let total_var: f64 = centered.iter().map(|x| x * x).sum::<f64>().max(1e-12);
+    let (mat, explained) = compute_pca_matrix(centered, n, d, out_dims);
     let mut coords = vec![[0.0f32; 3]; n];
-    let mut explained = Vec::with_capacity(out_dims);
-
-    // Choose dual Gram matrix G = X * X^T (n x n) when n <= d (fast for 1536d/3072d!),
-    // or covariance C = X^T * X (d x d) when d < n.
-    if n <= d {
-        let mut gram = vec![0.0f64; n * n];
-        for i in 0..n {
-            for k in i..n {
-                let mut dot = 0.0f64;
-                let row_i = &centered[i * d..(i + 1) * d];
-                let row_k = &centered[k * d..(k + 1) * d];
-                for j in 0..d {
-                    dot += row_i[j] * row_k[j];
-                }
-                gram[i * n + k] = dot;
-                gram[k * n + i] = dot;
-            }
-        }
-
-        for comp in 0..out_dims {
-            let (eigenval, u) = power_iteration_sym(&gram, n, comp);
-            let scale = eigenval.max(0.0).sqrt();
-            for i in 0..n {
-                let val = (u[i] * scale) as f32;
-                coords[i][comp] = if val.is_finite() { val } else { 0.0 };
-            }
-            explained.push(((eigenval.max(0.0) / total_var) as f32).clamp(0.0, 1.0));
-            deflate_sym(&mut gram, n, eigenval, &u);
-        }
-    } else {
-        let mut cov = vec![0.0f64; d * d];
-        for row_idx in 0..n {
-            let row = &centered[row_idx * d..(row_idx + 1) * d];
-            for i in 0..d {
-                let ri = row[i];
-                for j in i..d {
-                    cov[i * d + j] += ri * row[j];
-                }
-            }
-        }
-        for i in 0..d {
-            for j in 0..i {
-                cov[i * d + j] = cov[j * d + i];
-            }
-        }
-
-        for comp in 0..out_dims {
-            let (eigenval, v) = power_iteration_sym(&cov, d, comp);
-            for i in 0..n {
-                let row = &centered[i * d..(i + 1) * d];
-                let mut proj = 0.0f64;
-                for j in 0..d {
-                    proj += row[j] * v[j];
-                }
-                let val = proj as f32;
-                coords[i][comp] = if val.is_finite() { val } else { 0.0 };
-            }
-            explained.push(((eigenval.max(0.0) / total_var) as f32).clamp(0.0, 1.0));
-            deflate_sym(&mut cov, d, eigenval, &v);
+    for i in 0..n {
+        for c in 0..out_dims {
+            let val = mat[i * out_dims + c] as f32;
+            coords[i][c] = if val.is_finite() { val } else { 0.0 };
         }
     }
-
     (coords, explained)
 }
 
-fn power_iteration_sym(mat: &[f64], dim: usize, seed_idx: usize) -> (f64, Vec<f64>) {
-    let mut vec = vec![0.0f64; dim];
-    for (i, item) in vec.iter_mut().enumerate() {
-        *item = (((i * 37 + seed_idx * 13 + 7) % 101) as f64) / 100.0 - 0.5;
-    }
-    normalize(&mut vec);
+/// Computes the top `k` principal component projections (n x k row-major) and
+/// explained variance ratios using direct deflated power iteration on X (O(n * d * k)),
+/// avoiding O(n * d^2) or O(n^2 * d) matrix materialization for large n and d.
+fn compute_pca_matrix(
+    centered: &[f64],
+    n: usize,
+    d: usize,
+    k: usize,
+) -> (Vec<f64>, Vec<f32>) {
+    let total_var: f64 = centered.iter().map(|x| x * x).sum::<f64>().max(1e-12);
+    let mut work = centered.to_vec();
+    let mut out = vec![0.0f64; n * k];
+    let mut explained = Vec::with_capacity(k);
 
-    let mut next = vec![0.0f64; dim];
-    let mut eigenval = 0.0f64;
+    let max_iters = if k > 6 { 18 } else { 32 };
+    let mut v = vec![0.0f64; d];
+    let mut xv = vec![0.0f64; n];
+    let mut next_v = vec![0.0f64; d];
 
-    for _ in 0..48 {
-        for i in 0..dim {
-            let row = &mat[i * dim..(i + 1) * dim];
-            let mut sum = 0.0f64;
-            for j in 0..dim {
-                sum += row[j] * vec[j];
+    for comp in 0..k {
+        for (j, item) in v.iter_mut().enumerate() {
+            *item = (((j * 37 + comp * 13 + 7) % 101) as f64) / 100.0 - 0.5;
+        }
+        normalize(&mut v);
+
+        let mut sigma_sq = 0.0f64;
+        for _ in 0..max_iters {
+            // xv = X * v
+            for i in 0..n {
+                let row = &work[i * d..(i + 1) * d];
+                let mut sum = 0.0f64;
+                for j in 0..d {
+                    sum += row[j] * v[j];
+                }
+                xv[i] = sum;
             }
-            next[i] = sum;
+            // next_v = X^T * xv
+            next_v.fill(0.0);
+            for i in 0..n {
+                let scale = xv[i];
+                if scale == 0.0 {
+                    continue;
+                }
+                let row = &work[i * d..(i + 1) * d];
+                for j in 0..d {
+                    next_v[j] += scale * row[j];
+                }
+            }
+
+            sigma_sq = xv.iter().map(|x| x * x).sum::<f64>();
+            let norm = normalize(&mut next_v);
+            if norm <= 1e-12 || sigma_sq <= 1e-12 {
+                sigma_sq = 0.0;
+                break;
+            }
+            let diff: f64 = v
+                .iter()
+                .zip(&next_v)
+                .map(|(a, b)| (a - b).abs())
+                .sum();
+            v.copy_from_slice(&next_v);
+            if diff < 1e-6 {
+                break;
+            }
         }
-        eigenval = dot(&vec, &next);
-        let norm = normalize(&mut next);
-        if norm <= 1e-12 {
-            return (0.0, vec);
+
+        if sigma_sq <= 1e-12 {
+            explained.push(0.0);
+            continue;
         }
-        let diff: f64 = vec
-            .iter()
-            .zip(&next)
-            .map(|(a, b)| (a - b).abs())
-            .sum();
-        vec.copy_from_slice(&next);
-        if diff < 1e-8 {
-            break;
+
+        // Final exact projection p = work * v
+        for i in 0..n {
+            let row = &work[i * d..(i + 1) * d];
+            let mut proj = 0.0f64;
+            for j in 0..d {
+                proj += row[j] * v[j];
+            }
+            xv[i] = proj;
+            out[i * k + comp] = proj;
+        }
+        let exact_var: f64 = xv.iter().map(|x| x * x).sum();
+        explained.push(((exact_var / total_var) as f32).clamp(0.0, 1.0));
+
+        // Deflate work: work -= xv * v^T
+        for i in 0..n {
+            let p = xv[i];
+            if p == 0.0 {
+                continue;
+            }
+            let row = &mut work[i * d..(i + 1) * d];
+            for j in 0..d {
+                row[j] -= p * v[j];
+            }
         }
     }
 
-    (eigenval, vec)
-}
-
-fn deflate_sym(mat: &mut [f64], dim: usize, eigenval: f64, u: &[f64]) {
-    if eigenval <= 0.0 {
-        return;
-    }
-    for i in 0..dim {
-        for j in 0..dim {
-            mat[i * dim + j] -= eigenval * u[i] * u[j];
-        }
-    }
-}
-
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    (out, explained)
 }
 
 fn normalize(v: &mut [f64]) -> f64 {
@@ -235,7 +248,7 @@ fn normalize(v: &mut [f64]) -> f64 {
 }
 
 /// Lightweight pure-Rust UMAP layout initialized from PCA coordinates:
-/// builds exact k-NN fuzzy simplicial graph, symmetrizes edge weights,
+/// builds exact k-NN fuzzy simplicial graph on (optionally PCA-pre-reduced) vectors,
 /// and optimizes 2D/3D layout with attractive/repulsive SGD forces.
 fn compute_umap_from_init(
     centered: &[f64],
@@ -383,12 +396,29 @@ mod tests {
         for c in &pca_2d.coords {
             assert!(c[0].is_finite() && c[1].is_finite());
         }
-        // Clusters should separate along principal axis
         assert!((pca_2d.coords[0][0] - pca_2d.coords[3][0]).abs() > 5.0);
 
         let umap_3d = compute_projection(&vectors, ProjectionMethod::Umap, 3).expect("umap 3d");
         assert_eq!(umap_3d.coords.len(), 6);
         assert_eq!(umap_3d.dims, 3);
+        for c in &umap_3d.coords {
+            assert!(c[0].is_finite() && c[1].is_finite() && c[2].is_finite());
+        }
+    }
+
+    #[test]
+    fn high_dim_umap_uses_pca_pre_reduction_cleanly() {
+        let mut vectors = Vec::with_capacity(40);
+        for i in 0..40 {
+            let mut v = vec![0.0f32; 128];
+            let cluster = if i < 20 { 1.0 } else { -1.0 };
+            v[0] = cluster * 5.0 + (i as f32) * 0.01;
+            v[1] = cluster * 3.0;
+            v[i % 128] += 0.5;
+            vectors.push(v);
+        }
+        let umap_3d = compute_projection(&vectors, ProjectionMethod::Umap, 3).expect("high-dim umap");
+        assert_eq!(umap_3d.coords.len(), 40);
         for c in &umap_3d.coords {
             assert!(c[0].is_finite() && c[1].is_finite() && c[2].is_finite());
         }

@@ -37,12 +37,19 @@ Emvect is a zero-Docker native vector database manager, runtime supervisor, and 
 
 ---
 
-## v0.3 — Engine & Ingestion Depth
+## v0.3 — Engine & Document Depth
 
+- **Rich Document Ingestion (`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.html`, `.epub`):** Native Rust document extractors inside the Document Ingestion pipeline with page/slide/heading metadata extraction, Markdown-aware chunking, and automatic scanned-PDF detection.
 - **Native Binary `.lance` & `.parquet` Support:** Integrate native `lancedb` / Arrow binary table reader/writer and `.parquet` import/export.
-- **Zero-Setup Local ONNX Embeddings (`local_onnx`):** On-demand Engine Store download for local ONNX embedding models without requiring an external daemon.
-- **PDF Document Ingestion:** Native `.pdf` parsing and page/section metadata extraction inside the Document Ingestion pipeline.
 - **Visualizer Query Overlay:** Project the active search query vector and top-K result hits directly onto the 2D/3D PCA/UMAP scatter plot.
+
+---
+
+## v0.4 — Local AI Runtimes & Downloadable OCR
+
+- **Local Model & Runtime Store:** Unified on-demand downloader for local AI weights and runtimes with SHA-256 verification, pause/resume, disk usage management, and OS/GPU compatibility badges.
+- **Downloadable Local OCR (Surya OCR — Burmese & Multilingual):** Built-in managed `llama-server` (GGUF) cross-platform runtime (Windows, macOS Metal/Intel, Linux) plus optional Apple Silicon MLX support, featuring one-click model downloads including Burmese Surya OCR ([`pndaza/surya-ocr-burmese-8bit-GGUF`](https://huggingface.co/pndaza/surya-ocr-burmese-8bit-GGUF) and [`pndaza/surya-ocr-burmese-8bit-MLX`](https://huggingface.co/pndaza/surya-ocr-burmese-8bit-MLX)), general multilingual OCR models, custom OpenAI-compatible Vision OCR endpoints, scanned PDF page rendering, layout-aware HTML-to-Markdown conversion, and image ingestion (`.png`, `.jpg`, `.webp`, `.tiff`).
+- **Zero-Setup Local Embeddings (`local_onnx` / GGUF):** On-demand local embedding models via the Local Model Store without requiring an external daemon.
 
 ---
 

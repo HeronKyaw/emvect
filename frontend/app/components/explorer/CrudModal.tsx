@@ -18,7 +18,9 @@ import {
   DISTANCE_METRIC_MAP,
   type DistanceMetricId,
   isDynamicDimensionEngine,
+  validateCollectionName,
 } from "@/lib/collectionGuidance";
+import { formatUserError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/useAppStore";
 import { useTabsStore } from "@/stores/useTabsStore";
@@ -58,12 +60,14 @@ export function CreateCollectionModal({
   );
   const [guideOpen, setGuideOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!open) return;
     setName("");
     setMetric("cosine");
     setGuideOpen(false);
+    setSubmitError(null);
 
     const defaultProfile = profilesWithDimensions.find(
       (p) => p.id === defaultEmbeddingProfileId,
@@ -79,11 +83,20 @@ export function CreateCollectionModal({
 
   const dynamicDimensions = isDynamicDimensionEngine(engineType);
   const activeMetricInfo = DISTANCE_METRIC_MAP[metric];
+  const nameError = React.useMemo(
+    () => validateCollectionName(name, engineType),
+    [name, engineType],
+  );
+  const dimensionsError =
+    !Number.isInteger(dimensions) || dimensions < 1 || dimensions > 65536
+      ? "Dimensions must be a whole number between 1 and 65,536."
+      : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!target || !name.trim() || busy) return;
+    if (!target || !name.trim() || nameError || dimensionsError || busy) return;
     setBusy(true);
+    setSubmitError(null);
     try {
       await createCollection(target, {
         name: name.trim(),
@@ -94,10 +107,7 @@ export function CreateCollectionModal({
       onCreated(name.trim());
       onOpenChange(false);
     } catch (err: unknown) {
-      toast.error(
-        "Failed to create collection",
-        err instanceof Error ? err.message : String(err),
-      );
+      setSubmitError(formatUserError(err));
     } finally {
       setBusy(false);
     }
@@ -123,11 +133,30 @@ export function CreateCollectionModal({
             id="create-collection-name"
             type="text"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (submitError) setSubmitError(null);
+            }}
             placeholder="e.g. docs_embeddings"
             autoFocus
-            className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+            aria-invalid={Boolean(nameError || submitError)}
+            className={cn(
+              "h-8 w-full rounded-md border bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] focus:outline-none",
+              nameError || submitError
+                ? "border-[var(--status-error)] focus:border-[var(--status-error)]"
+                : "border-[var(--border-strong)] focus:border-[var(--accent-primary)]",
+            )}
           />
+          {nameError && (
+            <p className="mt-1 text-[11px] text-[var(--status-error)]">
+              {nameError}
+            </p>
+          )}
+          {!nameError && submitError && (
+            <p className="mt-1 break-words text-[11px] text-[var(--status-error)]">
+              {submitError}
+            </p>
+          )}
         </div>
 
         {/* Dimensions */}
@@ -178,8 +207,19 @@ export function CreateCollectionModal({
               setDimensions(Number.isFinite(val) ? val : 0);
               setMatchedProfileId(null);
             }}
-            className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+            aria-invalid={Boolean(dimensionsError)}
+            className={cn(
+              "h-8 w-full rounded-md border bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:outline-none",
+              dimensionsError
+                ? "border-[var(--status-error)] focus:border-[var(--status-error)]"
+                : "border-[var(--border-strong)] focus:border-[var(--accent-primary)]",
+            )}
           />
+          {dimensionsError && (
+            <p className="text-[11px] text-[var(--status-error)]">
+              {dimensionsError}
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center gap-1.5">
             {DIMENSION_PRESETS.map((preset) => {
@@ -373,7 +413,9 @@ export function CreateCollectionModal({
           <Button
             type="submit"
             size="sm"
-            disabled={busy || !name.trim() || dimensions < 1}
+            disabled={
+              busy || !name.trim() || Boolean(nameError) || Boolean(dimensionsError)
+            }
           >
             Create Collection
           </Button>
@@ -421,11 +463,62 @@ export function UpsertRecordModal({
         : "",
     );
     setProfileId(embeddingProfiles[0]?.id ?? "");
+    setUpsertError(null);
   }, [open, expectedDimensions, embeddingProfiles]);
+
+  const [upsertError, setUpsertError] = React.useState<string | null>(null);
+
+  const payloadValidation = React.useMemo(() => {
+    try {
+      const raw = JSON.parse(payloadText || "{}");
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        return {
+          value: null,
+          error: 'Payload must be a JSON object (e.g. {"key": "value"}).',
+        };
+      }
+      return { value: raw as Record<string, unknown>, error: null };
+    } catch {
+      return { value: null, error: "Invalid JSON syntax." };
+    }
+  }, [payloadText]);
+
+  const vectorValidation = React.useMemo(() => {
+    const trimmed = vectorText.trim();
+    if (!trimmed) {
+      return { value: null as number[] | null, error: null as string | null };
+    }
+    try {
+      const cleaned = trimmed.startsWith("[")
+        ? JSON.parse(trimmed)
+        : trimmed
+            .split(/[\s,]+/)
+            .filter(Boolean)
+            .map(Number);
+      if (
+        !Array.isArray(cleaned) ||
+        cleaned.length === 0 ||
+        cleaned.some((n) => typeof n !== "number" || !Number.isFinite(n))
+      ) {
+        return {
+          value: null,
+          error: "Vector must be a non-empty list of finite numbers.",
+        };
+      }
+      return { value: cleaned as number[], error: null };
+    } catch {
+      return {
+        value: null,
+        error:
+          "Invalid vector syntax. Use a JSON array like [0.1, 0.2] or comma-separated floats.",
+      };
+    }
+  }, [vectorText]);
 
   const handleEmbedDocument = async () => {
     if (!profileId || !documentText.trim() || embeddingBusy) return;
     setEmbeddingBusy(true);
+    setUpsertError(null);
     try {
       const [vecs, ms] = await embedTexts(profileId, [documentText]);
       if (vecs[0]) {
@@ -433,10 +526,7 @@ export function UpsertRecordModal({
         toast.success(`Embedded ${vecs[0].length}d vector in ${ms} ms`);
       }
     } catch (err: unknown) {
-      toast.error(
-        "Embedding failed",
-        err instanceof Error ? err.message : String(err),
-      );
+      setUpsertError(`Embedding failed: ${formatUserError(err)}`);
     } finally {
       setEmbeddingBusy(false);
     }
@@ -444,62 +534,33 @@ export function UpsertRecordModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!target || !collection || !id.trim() || saving) return;
-
-    let payload: Record<string, unknown>;
-    try {
-      const raw = JSON.parse(payloadText || "{}");
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-        toast.error("Payload must be a JSON object");
-        return;
-      }
-      payload = raw as Record<string, unknown>;
-    } catch {
-      toast.error("Invalid payload JSON");
+    if (
+      !target ||
+      !collection ||
+      !id.trim() ||
+      saving ||
+      payloadValidation.error ||
+      vectorValidation.error
+    ) {
       return;
     }
 
-    let vector: number[] | null = null;
-    if (vectorText.trim()) {
-      try {
-        const cleaned = vectorText.trim().startsWith("[")
-          ? JSON.parse(vectorText.trim())
-          : vectorText
-              .split(/[\s,]+/)
-              .filter(Boolean)
-              .map(Number);
-        if (
-          !Array.isArray(cleaned) ||
-          cleaned.some((n) => typeof n !== "number" || !Number.isFinite(n))
-        ) {
-          toast.error("Vector must be a valid array of finite numbers");
-          return;
-        }
-        vector = cleaned;
-      } catch {
-        toast.error("Invalid vector array syntax");
-        return;
-      }
-    }
-
     setSaving(true);
+    setUpsertError(null);
     try {
       await upsertRecords(target, collection, [
         {
           id: id.trim(),
-          payload,
+          payload: payloadValidation.value ?? {},
           document: documentText.trim() || null,
-          vector,
+          vector: vectorValidation.value,
         },
       ]);
       toast.success(`Upserted record ${id.trim()}`);
       onUpserted();
       onOpenChange(false);
     } catch (err: unknown) {
-      toast.error(
-        "Upsert failed",
-        err instanceof Error ? err.message : String(err),
-      );
+      setUpsertError(formatUserError(err));
     } finally {
       setSaving(false);
     }
@@ -581,10 +642,33 @@ export function UpsertRecordModal({
           <textarea
             rows={3}
             value={vectorText}
-            onChange={(e) => setVectorText(e.target.value)}
+            onChange={(e) => {
+              setVectorText(e.target.value);
+              if (upsertError) setUpsertError(null);
+            }}
             placeholder="[0.12, -0.04, 0.88, ...]"
-            className="w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+            aria-invalid={Boolean(vectorValidation.error)}
+            className={cn(
+              "w-full rounded-md border bg-[var(--bg-canvas)] p-2 font-mono text-[11px] text-[var(--text-primary)] focus:outline-none",
+              vectorValidation.error
+                ? "border-[var(--status-error)] focus:border-[var(--status-error)]"
+                : "border-[var(--border-strong)] focus:border-[var(--accent-primary)]",
+            )}
           />
+          {vectorValidation.error && (
+            <p className="mt-1 text-[11px] text-[var(--status-error)]">
+              {vectorValidation.error}
+            </p>
+          )}
+          {!vectorValidation.error &&
+            expectedDimensions &&
+            vectorValidation.value &&
+            vectorValidation.value.length !== expectedDimensions && (
+              <p className="mt-1 text-[11px] text-[var(--status-warning)]">
+                Vector has {vectorValidation.value.length} dimensions, expected{" "}
+                {expectedDimensions}.
+              </p>
+            )}
         </div>
 
         <div>
@@ -594,10 +678,30 @@ export function UpsertRecordModal({
           <textarea
             rows={4}
             value={payloadText}
-            onChange={(e) => setPayloadText(e.target.value)}
-            className="w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+            onChange={(e) => {
+              setPayloadText(e.target.value);
+              if (upsertError) setUpsertError(null);
+            }}
+            aria-invalid={Boolean(payloadValidation.error)}
+            className={cn(
+              "w-full rounded-md border bg-[var(--bg-canvas)] p-2 font-mono text-[11px] text-[var(--text-primary)] focus:outline-none",
+              payloadValidation.error
+                ? "border-[var(--status-error)] focus:border-[var(--status-error)]"
+                : "border-[var(--border-strong)] focus:border-[var(--accent-primary)]",
+            )}
           />
+          {payloadValidation.error && (
+            <p className="mt-1 text-[11px] text-[var(--status-error)]">
+              {payloadValidation.error}
+            </p>
+          )}
         </div>
+
+        {upsertError && (
+          <div className="rounded-md border border-[var(--status-error)]/40 bg-[var(--status-error)]/10 px-3 py-2 text-[11px] break-words text-[var(--status-error)]">
+            {upsertError}
+          </div>
+        )}
 
         <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
           <Button
@@ -608,7 +712,16 @@ export function UpsertRecordModal({
           >
             Cancel
           </Button>
-          <Button type="submit" size="sm" disabled={saving || !id.trim()}>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={
+              saving ||
+              !id.trim() ||
+              Boolean(payloadValidation.error) ||
+              Boolean(vectorValidation.error)
+            }
+          >
             Upsert Record
           </Button>
         </div>

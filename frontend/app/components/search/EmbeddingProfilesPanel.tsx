@@ -463,19 +463,20 @@ export function EmbeddingProfilesPanel({
     }
   };
 
+  const dimensionsError = React.useMemo(() => {
+    if (!dimensions.trim()) return null;
+    const num = Number(dimensions.trim());
+    if (!Number.isInteger(num) || num <= 0) {
+      return "Dimensions must be a positive whole number.";
+    }
+    return null;
+  }, [dimensions]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !modelName.trim() || busy) return;
+    if (!name.trim() || !modelName.trim() || dimensionsError || busy) return;
 
-    let parsedDimensions: number | null = null;
-    if (dimensions.trim()) {
-      const num = Number(dimensions.trim());
-      if (!Number.isInteger(num) || num <= 0) {
-        toast.error("Dimensions must be a positive whole number");
-        return;
-      }
-      parsedDimensions = num;
-    }
+    const parsedDimensions = dimensions.trim() ? Number(dimensions.trim()) : null;
 
     setBusy(true);
     try {
@@ -901,11 +902,23 @@ export function EmbeddingProfilesPanel({
                       value={dimensions}
                       onChange={(e) => setDimensions(e.target.value)}
                       placeholder="Auto"
-                      className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                      aria-invalid={Boolean(dimensionsError)}
+                      className={cn(
+                        "h-8 w-full rounded-md border bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:outline-none",
+                        dimensionsError
+                          ? "border-[var(--status-error)] focus:border-[var(--status-error)]"
+                          : "border-[var(--border-strong)] focus:border-[var(--accent-primary)]",
+                      )}
                     />
-                    <p className="mt-1 text-[10px] text-[var(--text-muted)]">
-                      Auto-filled on Test.
-                    </p>
+                    {dimensionsError ? (
+                      <p className="mt-1 text-[10px] text-[var(--status-error)]">
+                        {dimensionsError}
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                        Auto-filled on Test.
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

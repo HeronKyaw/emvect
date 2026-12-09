@@ -122,15 +122,20 @@ export function RemoteConnectionModal() {
     }
   };
 
+  const extraJsonError = React.useMemo(() => {
+    const trimmed = extraJson.trim();
+    if (!trimmed) return null;
+    try {
+      JSON.parse(trimmed);
+      return null;
+    } catch {
+      return "Must be valid JSON (e.g. {} or {\"namespace\": \"default\"}).";
+    }
+  }, [extraJson]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !endpointUrl.trim() || saving) return;
-    try {
-      JSON.parse(extraJson || "{}");
-    } catch {
-      toast.error("Invalid Extra JSON", "Ensure extra options are valid JSON.");
-      return;
-    }
+    if (!name.trim() || !endpointUrl.trim() || extraJsonError || saving) return;
 
     setSaving(true);
     try {
@@ -355,8 +360,19 @@ export function RemoteConnectionModal() {
             type="text"
             value={extraJson}
             onChange={(e) => setExtraJson(e.target.value)}
-            className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+            aria-invalid={Boolean(extraJsonError)}
+            className={cn(
+              "h-8 w-full rounded-md border bg-[var(--bg-canvas)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:outline-none",
+              extraJsonError
+                ? "border-[var(--status-error)] focus:border-[var(--status-error)]"
+                : "border-[var(--border-strong)] focus:border-[var(--accent-primary)]",
+            )}
           />
+          {extraJsonError && (
+            <p className="mt-1 text-[11px] text-[var(--status-error)]">
+              {extraJsonError}
+            </p>
+          )}
         </div>
 
         <div
@@ -432,7 +448,9 @@ export function RemoteConnectionModal() {
             <Button
               type="submit"
               size="sm"
-              disabled={saving || !name.trim() || !endpointUrl.trim()}
+              disabled={
+                saving || !name.trim() || !endpointUrl.trim() || Boolean(extraJsonError)
+              }
             >
               {editing ? "Save Connection" : "Add Connection"}
             </Button>

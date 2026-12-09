@@ -18,6 +18,7 @@ import { LegacyMigrationScreen } from "@/components/onboarding/LegacyMigrationSc
 import { OnboardingPage } from "@/components/onboarding/OnboardingModal";
 import { SettingsModal } from "@/components/settings/SettingsView";
 import { UnusedEngineCleanupBanner } from "@/components/settings/StorageAndUpdatesPanels";
+import { ViewErrorBoundary } from "@/components/ui/error-boundary";
 import { ToastViewport, toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { EmbeddingScatterPlot } from "@/components/visualizer/EmbeddingScatterPlot";
@@ -160,7 +161,7 @@ export function App() {
       isTauriRuntime() && useAppStore.getState().onboardingCompleted
         ? statusPromise.then(() => {
             if (!active) return;
-            const ver = useAppStore.getState().appStatus?.app_version ?? "0.2.0";
+            const ver = useAppStore.getState().appStatus?.app_version ?? "0.2.1";
             return useUpdaterStore
               .getState()
               .checkForUpdates(ver, { silent: true });
@@ -369,66 +370,82 @@ export function App() {
                 )}
 
                 {activeSection === "explorer" && (
-                  <ExplorerWorkspace
-                    renderVisualizerButton
-                    renderVisualizerTab={(tab) => (
-                      <EmbeddingScatterPlot key={tab.id} tab={tab} />
-                    )}
-                    onOpenImportExport={(
-                      connectionKey,
-                      target,
-                      collection,
-                      _schema,
-                      readOnly,
-                    ) => {
-                      setTransferConnectionKey(connectionKey);
-                      setTransferTarget(target);
-                      setTransferCollection(collection);
-                      setTransferSearchRecords(null);
-                      setTransferReadOnly(readOnly);
-                      setTransferModalOpen(true);
-                    }}
-                    onOpenMigrate={(target, collection, schema) => {
-                      setMigrateSourceTarget(target);
-                      setMigrateSourceCollection(collection);
-                      setMigrateSourceSchema(schema);
-                      setMigrateModalOpen(true);
-                    }}
-                    onExportSearchResults={(records) => {
-                      setTransferConnectionKey(null);
-                      setTransferTarget(null);
-                      setTransferCollection("search-results");
-                      setTransferSearchRecords(records);
-                      setTransferReadOnly(false);
-                      setTransferModalOpen(true);
-                    }}
-                  />
+                  <ViewErrorBoundary name="Vector Explorer" resetKey={activeSection}>
+                    <ExplorerWorkspace
+                      renderVisualizerButton
+                      renderVisualizerTab={(tab) => (
+                        <ViewErrorBoundary
+                          key={tab.id}
+                          name="Embedding Visualizer"
+                          resetKey={tab.id}
+                        >
+                          <EmbeddingScatterPlot key={tab.id} tab={tab} />
+                        </ViewErrorBoundary>
+                      )}
+                      onOpenImportExport={(
+                        connectionKey,
+                        target,
+                        collection,
+                        _schema,
+                        readOnly,
+                      ) => {
+                        setTransferConnectionKey(connectionKey);
+                        setTransferTarget(target);
+                        setTransferCollection(collection);
+                        setTransferSearchRecords(null);
+                        setTransferReadOnly(readOnly);
+                        setTransferModalOpen(true);
+                      }}
+                      onOpenMigrate={(target, collection, schema) => {
+                        setMigrateSourceTarget(target);
+                        setMigrateSourceCollection(collection);
+                        setMigrateSourceSchema(schema);
+                        setMigrateModalOpen(true);
+                      }}
+                      onExportSearchResults={(records) => {
+                        setTransferConnectionKey(null);
+                        setTransferTarget(null);
+                        setTransferCollection("search-results");
+                        setTransferSearchRecords(records);
+                        setTransferReadOnly(false);
+                        setTransferModalOpen(true);
+                      }}
+                    />
+                  </ViewErrorBoundary>
                 )}
 
                 {activeSection !== "explorer" && (
                   <div className="min-h-0 flex-1 overflow-y-auto">
                     {activeSection === "runtimes" && (
-                      <ServicesDashboard
-                        onExploreInstance={(instanceId) => {
-                          const key = `local:${instanceId}`;
-                          setSelectedConnectionKey(key);
-                          setActiveTabId(null);
-                          setActiveSection("explorer");
-                          void refreshConnectionCollections(key, {
-                            kind: "local_instance",
-                            instance_id: instanceId,
-                          });
-                        }}
-                        onBackupInstance={(inst) => void handleBackupInstance(inst)}
-                        onRestoreInstance={(inst) => void handleRestoreInstance(inst)}
-                      />
+                      <ViewErrorBoundary name="Local Runtimes" resetKey={activeSection}>
+                        <ServicesDashboard
+                          onExploreInstance={(instanceId) => {
+                            const key = `local:${instanceId}`;
+                            setSelectedConnectionKey(key);
+                            setActiveTabId(null);
+                            setActiveSection("explorer");
+                            void refreshConnectionCollections(key, {
+                              kind: "local_instance",
+                              instance_id: instanceId,
+                            });
+                          }}
+                          onBackupInstance={(inst) => void handleBackupInstance(inst)}
+                          onRestoreInstance={(inst) => void handleRestoreInstance(inst)}
+                        />
+                      </ViewErrorBoundary>
                     )}
                     {activeSection === "store" && (
-                      <EngineCatalog
-                        storageCleanupBanner={<UnusedEngineCleanupBanner />}
-                      />
+                      <ViewErrorBoundary name="Engine Store" resetKey={activeSection}>
+                        <EngineCatalog
+                          storageCleanupBanner={<UnusedEngineCleanupBanner />}
+                        />
+                      </ViewErrorBoundary>
                     )}
-                    {activeSection === "migrations" && <MigrationsPage />}
+                    {activeSection === "migrations" && (
+                      <ViewErrorBoundary name="Migrations" resetKey={activeSection}>
+                        <MigrationsPage />
+                      </ViewErrorBoundary>
+                    )}
                   </div>
                 )}
               </main>

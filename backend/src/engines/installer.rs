@@ -711,7 +711,13 @@ pub fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(), InstallEr
             .map_err(|e| InstallError::Extract(e.to_string()))?;
         let enclosed = entry
             .enclosed_name()
-            .ok_or_else(|| InstallError::UnsafePath(entry.name().to_string()))?;
+            .ok_or_else(|| {
+                let raw_name = entry
+                    .name()
+                    .map(|n| n.into_owned())
+                    .unwrap_or_else(|e| format!("<invalid name: {e}>"));
+                InstallError::UnsafePath(raw_name)
+            })?;
         let rel = sanitize_rel_path(&enclosed)?;
         let out_path = dest_dir.join(&rel);
         let is_symlink = entry.is_symlink()

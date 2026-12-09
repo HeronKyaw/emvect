@@ -21,7 +21,10 @@ use crate::db::migration::{self, LegacyMigrationStatus, MigrationProgressEvent, 
 use crate::db::{Database, SqliteDiagnostics};
 use crate::engines::manifest::ManifestDiagnostics;
 use crate::platform::{self, PlatformInfo};
+use crate::supervisor::debug_log::DebugLogEntry;
 use crate::AppState;
+
+pub const DEBUG_LOGGING_SETTING_KEY: &str = "debug_logging_enabled";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppStatus {
@@ -34,6 +37,7 @@ pub struct AppStatus {
     pub close_behavior: String,
     pub update_channel: String,
     pub prerelease_tnc_accepted_at: Option<String>,
+    pub debug_logging_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,6 +72,7 @@ pub struct DiagnosticPaths {
     pub db_path: String,
     pub bin_dir: String,
     pub instances_dir: String,
+    pub logs_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -179,6 +184,8 @@ pub fn get_app_status(
         .ok()
         .flatten();
 
+    let debug_logging_enabled = state.debug_logs.is_enabled();
+
     Ok(AppStatus {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         platform: platform::platform_info(),
@@ -189,7 +196,54 @@ pub fn get_app_status(
         close_behavior,
         update_channel,
         prerelease_tnc_accepted_at,
+        debug_logging_enabled,
     })
+}
+
+#[tauri::command]
+pub fn set_debug_logging(state: State<'_, AppState>, enabled: bool) -> Result<bool, String> {
+    state
+        .db
+        .set_app_setting(DEBUG_LOGGING_SETTING_KEY, if enabled { "1" } else { "0" })
+        .map_err(|e| e.to_string())?;
+    state.debug_logs.set_enabled(enabled);
+    state.debug_logs.record(
+        "info",
+        "system",
+        if enabled {
+            "Debug logging enabled"
+        } else {
+            "Debug logging disabled"
+        },
+        None,
+    );
+    Ok(enabled)
+}
+
+#[tauri::command]
+pub fn append_debug_log(
+    state: State<'_, AppState>,
+    level: String,
+    source: String,
+    message: String,
+    details: Option<String>,
+) {
+    state
+        .debug_logs
+        .record(&level, &source, message, details);
+}
+
+#[tauri::command]
+pub fn get_debug_logs(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Vec<DebugLogEntry> {
+    state.debug_logs.list(limit.unwrap_or(300))
+}
+
+#[tauri::command]
+pub fn clear_debug_logs(state: State<'_, AppState>) -> Result<(), String> {
+    state.debug_logs.clear()
 }
 
 #[tauri::command]
@@ -523,6 +577,7 @@ pub async fn get_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsRe
                 .join("instances")
                 .to_string_lossy()
                 .into_owned(),
+            logs_dir: state.debug_logs.log_dir().to_string_lossy().into_owned(),
         },
     })
 }

@@ -84,3 +84,90 @@ export function isDynamicDimensionEngine(engineType?: string | null): boolean {
   if (!engineType) return false;
   return DYNAMIC_DIMENSION_ENGINES.has(engineType.trim().toLowerCase());
 }
+
+/**
+ * Validates a collection/index name against common and engine-specific naming rules.
+ * Returns null when valid, or an actionable inline error message when invalid.
+ */
+export function validateCollectionName(
+  rawName: string,
+  engineType?: string | null,
+): string | null {
+  const name = rawName.trim();
+  if (!name) return null; // Empty state handled by required/disabled submit
+
+  if (/\s/.test(name)) {
+    return "Spaces are not allowed. Use underscores (_) or hyphens (-) instead.";
+  }
+
+  const engine = (engineType ?? "").trim().toLowerCase();
+
+  if (engine === "chroma") {
+    if (name.length < 3 || name.length > 63) {
+      return "Chroma collection names must be 3–63 characters long.";
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9]$/.test(name)) {
+      return "Chroma names must start and end with a letter or number, and contain only letters, numbers, '.', '_', or '-'.";
+    }
+    if (name.includes("..")) {
+      return "Chroma names cannot contain consecutive dots ('..').";
+    }
+    return null;
+  }
+
+  if (engine === "pinecone") {
+    if (name.length > 45) {
+      return "Pinecone index names must be at most 45 characters.";
+    }
+    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name)) {
+      return "Pinecone names must use lowercase letters, numbers, and hyphens only (no leading/trailing hyphen).";
+    }
+    return null;
+  }
+
+  if (engine === "elasticsearch" || engine === "opensearch") {
+    if (name !== name.toLowerCase()) {
+      return `${engine === "elasticsearch" ? "Elasticsearch" : "OpenSearch"} index names must be lowercase.`;
+    }
+    if (/^[-_+]/.test(name)) {
+      return "Index names cannot start with '-', '_', or '+'.";
+    }
+    if (!/^[a-z0-9][a-z0-9._-]*$/.test(name)) {
+      return "Use lowercase letters, numbers, '.', '_', or '-' only.";
+    }
+    return null;
+  }
+
+  if (
+    engine === "pgvector" ||
+    engine === "sqlite_vec" ||
+    engine === "duckdb" ||
+    engine === "mariadb" ||
+    engine === "surrealdb" ||
+    engine === "milvus"
+  ) {
+    if (name.length > 63) {
+      return "Collection/table names must be at most 63 characters.";
+    }
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      return "Must start with a letter or underscore, and contain only letters, numbers, and underscores (_).";
+    }
+    return null;
+  }
+
+  if (engine === "weaviate") {
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) {
+      return "Weaviate class names must start with a letter and contain only letters, numbers, and underscores (_).";
+    }
+    return null;
+  }
+
+  // Qdrant, LanceDB, Meilisearch, Redis Stack, and generic default
+  if (name.length > 128) {
+    return "Collection name must be at most 128 characters.";
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    return "Must start with a letter or number and contain only letters, numbers, '.', '_', or '-'.";
+  }
+  return null;
+}

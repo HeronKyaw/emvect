@@ -196,7 +196,13 @@ pub fn restore_data_zip(src_zip: &Path, data_dir: &Path) -> Result<(), String> {
         let entry = archive.by_index(idx).map_err(|e| e.to_string())?;
         let enclosed = entry
             .enclosed_name()
-            .ok_or_else(|| format!("Unsafe path in archive: {}", entry.name()))?;
+            .ok_or_else(|| {
+                let raw_name = entry
+                    .name()
+                    .map(|n| n.into_owned())
+                    .unwrap_or_else(|e| format!("<invalid name: {e}>"));
+                format!("Unsafe path in archive: {}", raw_name)
+            })?;
         sanitize_rel_path(&enclosed).map_err(|e| e.to_string())?;
     }
 

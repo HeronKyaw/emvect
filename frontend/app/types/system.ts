@@ -48,6 +48,7 @@ export interface AppStatus {
   close_behavior: CloseBehavior;
   update_channel: UpdateChannel;
   prerelease_tnc_accepted_at: string | null;
+  debug_logging_enabled?: boolean;
 }
 
 export interface WorkspacePreferences {
@@ -123,6 +124,17 @@ export interface DiagnosticPaths {
   db_path: string;
   bin_dir: string;
   instances_dir: string;
+  logs_dir?: string;
+}
+
+export type DebugLogLevel = "error" | "warn" | "info" | "debug";
+
+export interface DebugLogEntry {
+  timestamp_ms: number;
+  level: DebugLogLevel | string;
+  source: string;
+  message: string;
+  details: string | null;
 }
 
 export interface DiagnosticsReport {

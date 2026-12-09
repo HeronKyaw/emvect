@@ -1,0 +1,10 @@
+# Cargo Audit configuration for Emvect backend.
+# See https://github.com/rustsec/rustsec/blob/main/cargo-audit/audit.toml.example
+
+[advisories]
+ignore = [
+    # glib 0.18.5 (Linux GTK3 only) is pinned transitively by Tauri v2 (gtk 0.18 / webkit2gtk 2.0 / wry / tao).
+    # Cannot be upgraded to glib 0.20+ until Tauri migrates off GTK3 upstream.
+    # Not compiled on Windows or macOS.
+    "RUSTSEC-2024-0429",
+]

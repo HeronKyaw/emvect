@@ -7,7 +7,7 @@ pub mod platform;
 pub mod supervisor;
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
@@ -16,6 +16,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use crate::db::Database;
 use crate::engines::installer::DownloadManager;
 use crate::engines::manifest::ManifestService;
+use crate::supervisor::debug_log::DebugLogStore;
 use crate::supervisor::logs::InstanceLogStore;
 use crate::supervisor::process_manager::ProcessManager;
 use crate::supervisor::EventSink;
@@ -33,9 +34,12 @@ pub struct AppState {
     pub manifest: Arc<ManifestService>,
     pub download_manager: Arc<DownloadManager>,
     pub logs: Arc<InstanceLogStore>,
+    pub debug_logs: Arc<DebugLogStore>,
     pub process_manager: Arc<ProcessManager>,
     pub event_sink: Arc<dyn EventSink>,
     pub uninstalling_engines: Arc<Mutex<HashSet<String>>>,
+    pub preview_generation: Arc<AtomicU64>,
+    pub ingest_cancel: Arc<AtomicBool>,
     pub is_quitting: AtomicBool,
     pub close_to_tray: AtomicBool,
     pub pending_legacy_migration: AtomicBool,
@@ -107,6 +111,14 @@ pub fn run() {
                 .as_deref()
                 != Some("quit");
 
+            let debug_logging_enabled = db
+                .get_app_setting(commands::DEBUG_LOGGING_SETTING_KEY)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("1");
+            let debug_logs = Arc::new(DebugLogStore::new(&data_dir, debug_logging_enabled));
+
             let force_show_after_update = db
                 .get_app_setting("post_update_show_window")
                 .ok()
@@ -122,9 +134,12 @@ pub fn run() {
                 manifest,
                 download_manager: Arc::new(DownloadManager::default()),
                 logs,
+                debug_logs,
                 process_manager,
                 event_sink,
                 uninstalling_engines: Arc::new(Mutex::new(HashSet::new())),
+                preview_generation: Arc::new(AtomicU64::new(0)),
+                ingest_cancel: Arc::new(AtomicBool::new(false)),
                 is_quitting: AtomicBool::new(false),
                 close_to_tray: AtomicBool::new(close_to_tray),
                 pending_legacy_migration: AtomicBool::new(pending_legacy_migration),
@@ -254,6 +269,10 @@ pub fn run() {
             commands::set_autostart_enabled,
             commands::set_close_behavior,
             commands::get_diagnostics,
+            commands::set_debug_logging,
+            commands::append_debug_log,
+            commands::get_debug_logs,
+            commands::clear_debug_logs,
             commands::open_data_path,
             commands::open_external_url,
             commands::prepare_app_update_restart,
@@ -335,12 +354,15 @@ pub fn run() {
             commands::instances::backup_instance,
             commands::instances::restore_instance,
             commands::analytics::compute_embedding_projection,
+            commands::analytics::project_collection_sample,
             commands::transfer::import_records,
             commands::transfer::export_records,
             commands::transfer::migrate_collection,
             commands::transfer::export_search_results,
             commands::ingest::preview_document_chunks,
+            commands::ingest::cancel_document_preview,
             commands::ingest::ingest_documents,
+            commands::ingest::cancel_document_ingest,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Emvect Tauri application");

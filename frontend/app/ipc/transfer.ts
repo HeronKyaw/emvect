@@ -56,6 +56,8 @@ export interface ChunkOptions {
   strategy: ChunkStrategy;
   chunk_size: number;
   chunk_overlap: number;
+  max_file_bytes?: number;
+  exclude_dirs?: string[];
 }
 
 export interface DocumentChunk {
@@ -72,6 +74,20 @@ export interface DocumentChunkPreview {
   total_chunks: number;
   avg_chunk_length: number;
   chunks: DocumentChunk[];
+  total_bytes?: number;
+  skipped_oversized?: number;
+  skipped_unreadable?: number;
+  scan_truncated?: boolean;
+  is_estimated?: boolean;
+}
+
+export interface IngestScanProgressEvent {
+  phase: string;
+  dirs_scanned: number;
+  files_found: number;
+  total_bytes: number;
+  skipped_oversized: number;
+  skipped_unreadable: number;
 }
 
 export interface IngestResult {
@@ -79,6 +95,8 @@ export interface IngestResult {
   chunks_ingested: number;
   failed: number;
   errors: string[];
+  cancelled?: boolean;
+  skipped_files?: number;
 }
 
 export async function importRecords(
@@ -147,6 +165,10 @@ export async function previewDocumentChunks(
   });
 }
 
+export async function cancelDocumentPreview(): Promise<void> {
+  return invoke<void>("cancel_document_preview");
+}
+
 export async function ingestDocuments(
   target: ConnectionTarget,
   collection: string,
@@ -161,4 +183,8 @@ export async function ingestDocuments(
     options,
     embeddingProfileId,
   });
+}
+
+export async function cancelDocumentIngest(): Promise<void> {
+  return invoke<void>("cancel_document_ingest");
 }
