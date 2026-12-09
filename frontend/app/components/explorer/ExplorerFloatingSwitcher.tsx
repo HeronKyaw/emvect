@@ -102,6 +102,30 @@ export function ExplorerFloatingSwitcher({
   }, [open, initialTab, connectionKey]);
 
   React.useEffect(() => {
+    if (
+      !open ||
+      tab !== "collections" ||
+      !connectionKey ||
+      !target ||
+      !ready ||
+      rawCollections !== undefined ||
+      loading
+    ) {
+      return;
+    }
+    void refreshConnectionCollections(connectionKey, target);
+  }, [
+    open,
+    tab,
+    connectionKey,
+    target,
+    ready,
+    rawCollections,
+    loading,
+    refreshConnectionCollections,
+  ]);
+
+  React.useEffect(() => {
     if (!open) return;
 
     const handlePointerDown = (e: MouseEvent) => {
@@ -225,7 +249,7 @@ export function ExplorerFloatingSwitcher({
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
               )}
             >
-              Collections ({collections.length})
+              Collections{rawCollections !== undefined ? ` (${collections.length})` : ""}
             </button>
           )}
           <button

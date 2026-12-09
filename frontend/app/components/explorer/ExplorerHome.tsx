@@ -75,6 +75,9 @@ function LocalConnectionCard({
     (s) => s.setSelectedConnectionKey,
   );
   const openLogsTab = useTabsStore((s) => s.openLogsTab);
+  const clearConnectionCollections = useTabsStore(
+    (s) => s.clearConnectionCollections,
+  );
 
   const [busy, setBusy] = React.useState(false);
 
@@ -97,6 +100,7 @@ function LocalConnectionCard({
     try {
       if (isRunning) {
         await stopInstance(instance.id);
+        clearConnectionCollections(key);
         toast.info(`Stopping ${instance.name}`);
       } else {
         await startInstance(instance.id);

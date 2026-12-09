@@ -80,6 +80,13 @@ describe("Vector Explorer, Read-Only Guard, Search Playground & Visualizer", () 
         state.calls.some((c) => c.cmd === "compute_embedding_projection"),
       ).toBe(true);
     });
+    expect(
+      screen.getByText(/Projects high-dimensional embeddings into 2D\/3D space/i),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /What is this for\?/i }));
+    expect(screen.getByText("Why use 2D/3D?")).toBeInTheDocument();
+    expect(screen.getByText("PCA vs. UMAP")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Hide Guide/i }));
 
     // Switch to UMAP & 3D
     await user.click(await screen.findByRole("button", { name: /^UMAP$/i }));
@@ -466,5 +473,72 @@ describe("CreateCollectionModal guidance & presets", () => {
     await user.selectOptions(profileSelect, "prof-nomic");
     expect(dimsInput.value).toBe("768");
     expect(profileSelect.value).toBe("prof-nomic");
+  });
+
+  it("skips list_collections when opening Logs and reuses cached collections on subsequent visits", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Explorer Home renders the running local instance
+    expect(await screen.findByText("Local Qdrant Dev")).toBeInTheDocument();
+
+    // Open Logs directly from the connection card
+    await user.click(screen.getByTitle("Open Logs"));
+    expect(
+      await screen.findByText(/Live Logs: Local Qdrant Dev/i),
+    ).toBeInTheDocument();
+
+    // Opening Logs must NOT call list_collections
+    expect(state.calls.filter((c) => c.cmd === "list_collections")).toHaveLength(
+      0,
+    );
+
+    // Return to Connections and enter the DB normally -> fetches list_collections once
+    await user.click(screen.getByRole("button", { name: /^Connections$/i }));
+    await user.click(await screen.findByText("Local Qdrant Dev"));
+    expect(await screen.findByText("docs_chunks")).toBeInTheDocument();
+    expect(state.calls.filter((c) => c.cmd === "list_collections")).toHaveLength(
+      1,
+    );
+
+    // Go back to Connections and re-enter Local Qdrant Dev -> reuses cache (still 1 call)
+    await user.click(screen.getByRole("button", { name: /^Connections$/i }));
+    await user.click(await screen.findByText("Local Qdrant Dev"));
+    expect(await screen.findByText("docs_chunks")).toBeInTheDocument();
+    expect(state.calls.filter((c) => c.cmd === "list_collections")).toHaveLength(
+      1,
+    );
+
+    // Explicit Refresh button forces a fresh list_collections call
+    await user.click(screen.getByTitle("Refresh Collections"));
+    await waitFor(() => {
+      expect(
+        state.calls.filter((c) => c.cmd === "list_collections"),
+      ).toHaveLength(2);
+    });
+  });
+
+  it("fetches list_collections lazily when leaving Logs tab for an uncached connection", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByText("Local Qdrant Dev")).toBeInTheDocument();
+
+    // Jump straight into Logs
+    await user.click(screen.getByTitle("Open Logs"));
+    expect(
+      await screen.findByText(/Live Logs: Local Qdrant Dev/i),
+    ).toBeInTheDocument();
+    expect(state.calls.filter((c) => c.cmd === "list_collections")).toHaveLength(
+      0,
+    );
+
+    // Clear active tab (simulating navigating back from Logs to the connection's collection view)
+    useTabsStore.getState().setActiveTabId(null);
+
+    expect(await screen.findByText("docs_chunks")).toBeInTheDocument();
+    expect(state.calls.filter((c) => c.cmd === "list_collections")).toHaveLength(
+      1,
+    );
   });
 });

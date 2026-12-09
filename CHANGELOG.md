@@ -3,6 +3,16 @@
 All notable changes to Emvect (formerly EmbedBay) are documented in this file.
 Release notes for each tagged build are automatically extracted from the matching version section below and included in both the GitHub Release and the in-app updater feed (`latest.json`).
 
+## v0.2.2
+
+### What's New
+- **2D/3D Embedding Visualizer Guide:** Added a concise explanation bar, a collapsible **"What is this for?"** guide (covering use cases, PCA vs. UMAP, and interactive tips), and tooltips on projection/dimension controls.
+- **Bidirectional Filter Mode Carry-Over:** Switching between **Visual Mode** and **Raw JSON** in `FilterBuilder` now translates conditions into the active engine's native JSON format (Chroma/Pinecone, Qdrant, Elasticsearch/OpenSearch, and flat key-value engines) and parses standard Raw JSON back to Visual Mode — preserving your previous draft instead of wiping filters if custom JSON cannot be mapped.
+
+### Bug Fixes & Performance
+- **Skip `list_collections` on Logs & Session Caching:** Opening **Logs** for a running local database no longer triggers `list_collections` in the background (preventing lazy-loaded engines like Chroma from loading gigabytes of collection segments into RAM just to view logs). Navigating back to previously explored local connections now reuses the in-memory session cache until you click **Refresh** or stop the instance, and duplicate collection fetches from Local Runtimes were eliminated.
+- **Explicit Apply for Record Filters:** Typing in record metadata filter fields now updates a local draft and only queries the database when you click **Apply** (or press **Enter**), instead of firing a query on every keystroke.
+
 ## v0.2.1
 
 ### What's New

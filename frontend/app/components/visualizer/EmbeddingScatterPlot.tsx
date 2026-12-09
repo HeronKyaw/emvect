@@ -2,6 +2,9 @@ import * as React from "react";
 import Plotly, { type PlotlyHTMLElement } from "plotly.js-dist-min";
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Info,
   List,
   Loader2,
   RefreshCw,
@@ -53,6 +56,7 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
   const [draftSampleSize, setDraftSampleSize] = React.useState(250);
   const [colorField, setColorField] = React.useState<string>("");
   const [legendOpen, setLegendOpen] = React.useState(false);
+  const [guideOpen, setGuideOpen] = React.useState(false);
   const [legendEntries, setLegendEntries] = React.useState<LegendEntry[]>([]);
   const [plotData, setPlotData] = React.useState<PlotSnapshot | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -468,6 +472,7 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
             <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
               <button
                 type="button"
+                title="PCA — fast linear projection preserving global variance"
                 onClick={() => setMethod("pca")}
                 className={cn(
                   "rounded-md px-2 py-0.5 font-medium cursor-pointer",
@@ -480,6 +485,7 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
               </button>
               <button
                 type="button"
+                title="UMAP — non-linear projection that separates local semantic clusters"
                 onClick={() => setMethod("umap")}
                 className={cn(
                   "rounded-md px-2 py-0.5 font-medium cursor-pointer",
@@ -495,6 +501,7 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
             <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
               <button
                 type="button"
+                title="Flat 2D scatter plot"
                 onClick={() => setDims(2)}
                 className={cn(
                   "rounded-md px-2 py-0.5 font-mono cursor-pointer",
@@ -507,6 +514,7 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
               </button>
               <button
                 type="button"
+                title="Interactive 3D scatter plot (drag to rotate)"
                 onClick={() => setDims(3)}
                 className={cn(
                   "rounded-md px-2 py-0.5 font-mono cursor-pointer",
@@ -614,6 +622,69 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
               Recompute
             </Button>
           </div>
+        </div>
+
+        {/* Usage Summary & Collapsible Guide */}
+        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 px-4 py-1.5 text-[11px] text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5">
+              <Info className="h-3.5 w-3.5 shrink-0 text-[var(--accent-secondary)]" />
+              <span>
+                Projects high-dimensional embeddings into 2D/3D space so
+                semantically similar records cluster together. Click any point
+                to inspect its metadata or find neighbors.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setGuideOpen((v) => !v)}
+              aria-expanded={guideOpen}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <span>{guideOpen ? "Hide Guide" : "What is this for?"}</span>
+              {guideOpen ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
+          </div>
+
+          {guideOpen && (
+            <div className="mt-2 grid grid-cols-1 gap-2 border-t border-[var(--border-subtle)] pt-2 md:grid-cols-3">
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  Why use 2D/3D?
+                </div>
+                <p className="mt-0.5 leading-relaxed text-[var(--text-muted)]">
+                  Quickly spot topic clusters, duplicate chunks, outliers, or
+                  mislabeled records without reading raw vector arrays.
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  PCA vs. UMAP
+                </div>
+                <p className="mt-0.5 leading-relaxed text-[var(--text-muted)]">
+                  <strong className="text-[var(--text-secondary)]">PCA</strong>{" "}
+                  is instant and preserves global spread.{" "}
+                  <strong className="text-[var(--text-secondary)]">UMAP</strong>{" "}
+                  separates tighter local clusters (best under 2k points).
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  How to explore
+                </div>
+                <p className="mt-0.5 leading-relaxed text-[var(--text-muted)]">
+                  Pick a metadata field in{" "}
+                  <strong className="text-[var(--text-secondary)]">Color</strong>{" "}
+                  to verify if categories group cleanly, drag to rotate in 3D,
+                  and click any dot to inspect or search similar.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Pre-Apply Advisory for Heavy UMAP Sample Sizes */}

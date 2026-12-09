@@ -57,6 +57,7 @@ import type {
   CollectionSchema,
   CollectionSummary,
   ConnectionTarget,
+  FilterSpec,
   VectorRecord,
 } from "@/types/explorer";
 import type { InstanceStatus } from "@/types/runtime";
@@ -133,6 +134,13 @@ function CollectionTabPane({
   const [confirmDeleteCol, setConfirmDeleteCol] = React.useState(false);
   const [deletingCol, setDeletingCol] = React.useState(false);
   const [indexesOpen, setIndexesOpen] = React.useState(false);
+  const [draftFilter, setDraftFilter] = React.useState<FilterSpec | null>(
+    tab.filter,
+  );
+
+  React.useEffect(() => {
+    setDraftFilter(tab.filter);
+  }, [tab.filter]);
 
   const supportsIndexes =
     engineType.toLowerCase() === "qdrant" ||
@@ -179,6 +187,31 @@ function CollectionTabPane({
   React.useEffect(() => {
     void loadData();
   }, [loadData, collectionRevision]);
+
+  const handleApplyFilter = React.useCallback(() => {
+    const unchanged =
+      JSON.stringify(draftFilter) === JSON.stringify(tab.filter) &&
+      tab.offset === 0 &&
+      tab.cursorHistory.length === 1 &&
+      tab.cursorHistory[0] === null;
+    if (unchanged) {
+      void loadData();
+      return;
+    }
+    updateTab(tab.id, {
+      filter: draftFilter,
+      offset: 0,
+      cursorHistory: [null],
+    });
+  }, [
+    draftFilter,
+    tab.filter,
+    tab.offset,
+    tab.cursorHistory,
+    tab.id,
+    loadData,
+    updateTab,
+  ]);
 
   const handleNextPage = () => {
     if (nextCursor) {
@@ -249,15 +282,10 @@ function CollectionTabPane({
 
         <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2">
           <FilterBuilder
-            value={tab.filter}
-            onChange={(filter) =>
-              updateTab(tab.id, {
-                filter,
-                offset: 0,
-                cursorHistory: [null],
-              })
-            }
-            onApply={() => void loadData()}
+            value={draftFilter}
+            onChange={setDraftFilter}
+            onApply={handleApplyFilter}
+            engineType={engineType}
           />
         </div>
 
@@ -573,23 +601,34 @@ export function ExplorerWorkspace({
     resolvedConnection ? (s.connectionErrors[resolvedConnection.key] ?? null) : null,
   );
   const collections = rawCollections ?? EMPTY_COLLECTIONS;
+  const hasCachedCollections = rawCollections !== undefined;
+
+  const activeTab =
+    tabs.find(
+      (t) =>
+        t.id === activeTabId &&
+        (!resolvedConnection || t.connectionKey === resolvedConnection.key),
+    ) ?? null;
+  const isLogsTab = activeTab?.kind === "logs";
 
   React.useEffect(() => {
     if (!resolvedConnection) return;
     setCollectionFilter("");
-    if (resolvedConnection.ready) {
-      if (skipNextAutoRefreshKeyRef.current === resolvedConnection.key) {
-        skipNextAutoRefreshKeyRef.current = null;
-        return;
-      }
-      void refreshConnectionCollections(
-        resolvedConnection.key,
-        resolvedConnection.target,
-      );
+    if (!resolvedConnection.ready || isLogsTab) return;
+    if (skipNextAutoRefreshKeyRef.current === resolvedConnection.key) {
+      skipNextAutoRefreshKeyRef.current = null;
+      return;
     }
+    if (hasCachedCollections) return;
+    void refreshConnectionCollections(
+      resolvedConnection.key,
+      resolvedConnection.target,
+    );
   }, [
     resolvedConnection?.key,
     resolvedConnection?.ready,
+    isLogsTab,
+    hasCachedCollections,
     refreshConnectionCollections,
   ]);
 
@@ -602,7 +641,7 @@ export function ExplorerWorkspace({
   const handleOpenConnection = async (
     key: string,
     target: ConnectionTarget,
-    ready: boolean,
+    _ready: boolean,
   ) => {
     const seq = ++probeSeqRef.current;
 
@@ -633,9 +672,6 @@ export function ExplorerWorkspace({
     setSelectedConnectionKey(key);
     setActiveTabId(null);
     setSwitcherTab(null);
-    if (ready && selectedConnectionKey === key) {
-      void refreshConnectionCollections(key, target);
-    }
   };
 
   const handleToggleLocalRun = async () => {
@@ -656,10 +692,13 @@ export function ExplorerWorkspace({
         await startInstance(resolvedConnection.instanceId);
         toast.success(`Started ${resolvedConnection.name}`);
         await refreshInstances();
-        void refreshConnectionCollections(
-          resolvedConnection.key,
-          resolvedConnection.target,
-        );
+        if (!isLogsTab) {
+          skipNextAutoRefreshKeyRef.current = resolvedConnection.key;
+          void refreshConnectionCollections(
+            resolvedConnection.key,
+            resolvedConnection.target,
+          );
+        }
       }
     } catch (err: unknown) {
       toast.error(
@@ -695,13 +734,6 @@ export function ExplorerWorkspace({
       setDeletingCol(false);
     }
   };
-
-  const activeTab =
-    tabs.find(
-      (t) =>
-        t.id === activeTabId &&
-        (!resolvedConnection || t.connectionKey === resolvedConnection.key),
-    ) ?? null;
 
   const isTargetReadOnly = React.useCallback(
     (target?: ConnectionTarget) => {
@@ -1098,7 +1130,7 @@ export function ExplorerWorkspace({
                       Read-Only
                     </Badge>
                   )}
-                  {resolvedConnection.ready && (
+                  {resolvedConnection.ready && hasCachedCollections && (
                     <span className="inline-flex h-5 items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] leading-none text-[var(--text-secondary)]">
                       {collections.length}
                     </span>
@@ -1384,6 +1416,7 @@ export function ExplorerWorkspace({
                 <SearchPlayground
                   key={activeTab.id}
                   tab={activeTab}
+                  engineType={activeTabEngineType}
                   readOnly={activeTabReadOnly}
                   onExportSearchResults={onExportSearchResults}
                 />

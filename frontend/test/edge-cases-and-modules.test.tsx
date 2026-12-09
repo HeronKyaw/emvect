@@ -195,11 +195,58 @@ describe("Full-Module & Adversarial End-User Edge Cases", () => {
       expect(screen.getByText("rec-1")).toBeInTheDocument();
     });
 
-    // Open FilterBuilder, switch to Raw JSON, enter invalid JSON -> Apply disabled
+    // Open FilterBuilder, add a visual condition, type field & value -> must NOT query until Apply is clicked
+    const browseCountBeforeFilter = state.calls.filter(
+      (c) => c.cmd === "browse_records",
+    ).length;
+    await user.click(screen.getByRole("button", { name: /Condition/i }));
+    await user.type(
+      screen.getByPlaceholderText(/field \(e\.g\. category\)/i),
+      "topic",
+    );
+    await user.type(screen.getByPlaceholderText(/^value$/i), "rust");
+    expect(
+      state.calls.filter((c) => c.cmd === "browse_records"),
+    ).toHaveLength(browseCountBeforeFilter);
+
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => {
+      expect(
+        state.calls.filter((c) => c.cmd === "browse_records"),
+      ).toHaveLength(browseCountBeforeFilter + 1);
+    });
+
+    // Switch to Raw JSON -> visual condition is carried into engine-native Qdrant JSON
     await user.click(screen.getByRole("button", { name: /Raw JSON/i }));
-    const rawArea = screen.getByPlaceholderText(/must|status|{|"key"/i);
-    fireEvent.change(rawArea, { target: { value: "{bad" } });
+    const rawArea = screen.getByPlaceholderText(
+      /must|status|{|"key"/i,
+    ) as HTMLTextAreaElement;
+    expect(JSON.parse(rawArea.value)).toEqual({
+      must: [{ key: "topic", match: { value: "rust" } }],
+    });
+
+    // Edit Raw JSON and toggle back to Visual Mode -> updated value is carried back
+    fireEvent.change(rawArea, {
+      target: {
+        value: JSON.stringify({
+          must: [{ key: "topic", match: { value: "python" } }],
+        }),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: /Visual Mode/i }));
+    expect(
+      (screen.getByPlaceholderText(/^value$/i) as HTMLInputElement).value,
+    ).toBe("python");
+
+    // Switch to Raw JSON, enter invalid JSON -> Apply disabled; toggling back restores visual draft
+    await user.click(screen.getByRole("button", { name: /Raw JSON/i }));
+    const rawArea2 = screen.getByPlaceholderText(/must|status|{|"key"/i);
+    fireEvent.change(rawArea2, { target: { value: "{bad" } });
     expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /Visual Mode/i }));
+    expect(
+      (screen.getByPlaceholderText(/^value$/i) as HTMLInputElement).value,
+    ).toBe("python");
 
     // Open IndexManagerModal: empty field disables Create Index; valid field creates index
     await user.click(screen.getByRole("button", { name: /Indexes/i }));

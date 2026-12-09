@@ -424,10 +424,6 @@ export function App() {
                             setSelectedConnectionKey(key);
                             setActiveTabId(null);
                             setActiveSection("explorer");
-                            void refreshConnectionCollections(key, {
-                              kind: "local_instance",
-                              instance_id: instanceId,
-                            });
                           }}
                           onBackupInstance={(inst) => void handleBackupInstance(inst)}
                           onRestoreInstance={(inst) => void handleRestoreInstance(inst)}

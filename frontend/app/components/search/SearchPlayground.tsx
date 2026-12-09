@@ -59,10 +59,12 @@ function parseStoredFilter(raw: string | null): FilterSpec | null {
 
 export function SearchPlayground({
   tab,
+  engineType,
   readOnly = false,
   onExportSearchResults,
 }: {
   tab: WorkspaceTab;
+  engineType?: string;
   readOnly?: boolean;
   onExportSearchResults?: (records: VectorRecord[]) => void;
 }) {
@@ -733,6 +735,7 @@ export function SearchPlayground({
               <FilterBuilder
                 value={tab.filter}
                 onChange={(filter) => updateTab(tab.id, { filter })}
+                engineType={engineType}
               />
 
               <ScoreChart
