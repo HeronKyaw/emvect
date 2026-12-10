@@ -3,7 +3,6 @@ import {
   AlertCircle,
   Bell,
   Bug,
-  CheckCheck,
   CheckCircle2,
   ClipboardCopy,
   Info,
@@ -33,7 +32,6 @@ export function NotificationCenterDrawer() {
   const focusedId = useNotificationStore((s) => s.focusedId);
   const setDrawerOpen = useNotificationStore((s) => s.setDrawerOpen);
   const markRead = useNotificationStore((s) => s.markRead);
-  const markAllRead = useNotificationStore((s) => s.markAllRead);
   const remove = useNotificationStore((s) => s.remove);
   const clearAll = useNotificationStore((s) => s.clearAll);
   const openSettings = useAppStore((s) => s.openSettings);
@@ -110,17 +108,6 @@ export function NotificationCenterDrawer() {
             )}
           </div>
           <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={unreadCount === 0}
-              onClick={markAllRead}
-              title="Mark all as read"
-            >
-              <CheckCheck className="h-3.5 w-3.5" />
-              Read all
-            </Button>
             <Button
               type="button"
               variant="ghost"

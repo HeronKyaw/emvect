@@ -110,7 +110,7 @@ describe("Vector Explorer, Read-Only Guard, Search Playground & Visualizer", () 
     });
   });
 
-  it("opens collection modals (Upsert Record, Indexes, Import / Export, Migrate)", async () => {
+  it("opens collection modals (Add Data dropdown, Export, Indexes, Migrate)", async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -120,13 +120,34 @@ describe("Vector Explorer, Read-Only Guard, Search Playground & Visualizer", () 
       expect(screen.getByText("rec-1")).toBeInTheDocument();
     });
 
-    // Upsert modal
-    await user.click(screen.getByRole("button", { name: /Upsert Record/i }));
+    // Add Data -> Add Single Record modal
+    await user.click(screen.getByRole("button", { name: /Add Data/i }));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Add Single Record/i }),
+    );
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Cancel/i }));
 
-    // Indexes modal (Qdrant)
-    await user.click(screen.getByRole("button", { name: /Indexes/i }));
+    // Add Data -> Ingest Documents modal
+    await user.click(screen.getByRole("button", { name: /Add Data/i }));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Ingest Documents/i }),
+    );
+    expect(
+      await screen.findByText(/Ingest Documents · docs_chunks/i),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Close modal/i }));
+
+    // Export modal
+    await user.click(screen.getByRole("button", { name: /^Export$/i }));
+    expect(
+      await screen.findByText(/Export Records · docs_chunks/i),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Close modal/i }));
+
+    // More menu -> Indexes modal (Qdrant)
+    await user.click(screen.getByTitle("Collection actions"));
+    await user.click(screen.getByRole("menuitem", { name: /Manage Indexes/i }));
     await waitFor(() => {
       expect(
         state.calls.some((c) => c.cmd === "list_collection_indexes"),
@@ -134,13 +155,11 @@ describe("Vector Explorer, Read-Only Guard, Search Playground & Visualizer", () 
     });
     await user.click(screen.getByRole("button", { name: /Close modal/i }));
 
-    // Import / Export modal
-    await user.click(screen.getByRole("button", { name: /Import \/ Export/i }));
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Close modal/i }));
-
-    // Migrate modal
-    await user.click(screen.getByRole("button", { name: /^Migrate$/i }));
+    // More menu -> Migrate modal
+    await user.click(screen.getByTitle("Collection actions"));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Migrate Collection/i }),
+    );
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Close modal/i }));
   });
@@ -157,11 +176,12 @@ describe("Vector Explorer, Read-Only Guard, Search Playground & Visualizer", () 
       expect(screen.getByText("prod-1")).toBeInTheDocument();
     });
     expect(screen.getAllByText("Read-Only").length).toBeGreaterThan(0);
-    const disabledButtons = screen.getAllByTitle("Disabled in Read-Only mode");
-    expect(disabledButtons.length).toBeGreaterThanOrEqual(3);
-    for (const btn of disabledButtons) {
-      expect(btn).toBeDisabled();
-    }
+    expect(screen.getByRole("button", { name: /Add Data/i })).toBeDisabled();
+
+    await user.click(screen.getByTitle("Collection actions"));
+    expect(
+      screen.getByRole("menuitem", { name: /Delete Collection/i }),
+    ).toBeDisabled();
   });
 
   it("opens Remote Connection modal, tests connection, and saves a new remote connection", async () => {
@@ -263,17 +283,18 @@ describe("Vector Explorer, Read-Only Guard, Search Playground & Visualizer", () 
     fireEvent.doubleClick(handle);
     expect(useAppStore.getState().sidebarWidth).toBe(192);
 
-    // Ctrl+B hides the sidebar completely
+    // Ctrl+B collapses the sidebar into an icon-only rail (52px)
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(nav).toHaveAttribute("data-collapsed", "true");
+    expect(nav).toHaveStyle({ width: "52px" });
     expect(
-      screen.queryByRole("complementary", { name: /Primary Navigation/i }),
-    ).not.toBeInTheDocument();
-
-    // Titlebar toggle button brings it back
-    await user.click(screen.getByRole("button", { name: /Toggle Sidebar/i }));
-    expect(
-      await screen.findByRole("complementary", { name: /Primary Navigation/i }),
+      within(nav).getByRole("button", { name: /^Explorer$/i }),
     ).toBeInTheDocument();
+
+    // Titlebar toggle button expands it back
+    await user.click(screen.getByRole("button", { name: /Toggle Sidebar/i }));
+    expect(nav).toHaveAttribute("data-collapsed", "false");
+    expect(nav).toHaveStyle({ width: "192px" });
   });
 
   it("auto-refreshes collection records after import and displays active transfer progress in StatusBar", async () => {
@@ -290,8 +311,9 @@ describe("Vector Explorer, Read-Only Guard, Search Playground & Visualizer", () 
       (c) => c.cmd === "browse_records",
     ).length;
 
-    // Open Import / Export and run an import
-    await user.click(screen.getByRole("button", { name: /Import \/ Export/i }));
+    // Open Add Data -> Import File and run an import
+    await user.click(screen.getByRole("button", { name: /Add Data/i }));
+    await user.click(screen.getByRole("menuitem", { name: /Import File/i }));
     const dialog = await screen.findByRole("dialog");
     const pathInput = within(dialog).getByPlaceholderText(/records\.jsonl/i);
     await user.type(pathInput, "C:\\data\\records.jsonl");
@@ -493,9 +515,10 @@ describe("CreateCollectionModal guidance & presets", () => {
       0,
     );
 
-    // Return to Connections and enter the DB normally -> fetches list_collections once
-    await user.click(screen.getByRole("button", { name: /^Connections$/i }));
-    await user.click(await screen.findByText("Local Qdrant Dev"));
+    // Return from Logs to the DB Overview page -> fetches list_collections once
+    await user.click(
+      screen.getByRole("button", { name: /^Local Qdrant Dev$/i }),
+    );
     expect(await screen.findByText("docs_chunks")).toBeInTheDocument();
     expect(state.calls.filter((c) => c.cmd === "list_collections")).toHaveLength(
       1,

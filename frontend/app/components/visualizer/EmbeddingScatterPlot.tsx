@@ -7,7 +7,6 @@ import {
   List,
   Loader2,
   RefreshCw,
-  ScatterChart,
   X,
 } from "lucide-react";
 import { MetadataDrawer } from "@/components/explorer/MetadataDrawer";
@@ -15,7 +14,6 @@ import {
   ScatterCanvas,
   type PreparedScatterData,
 } from "@/components/visualizer/ScatterCanvas";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
@@ -432,19 +430,70 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Controls Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-4 py-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="accent">
-              <ScatterChart className="h-3 w-3" />
-              Embedding Visualizer
-            </Badge>
-            <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
-              {tab.collection}
-            </span>
+            <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
+              <button
+                type="button"
+                title="PCA — fast linear projection preserving global variance"
+                onClick={() => setMethod("pca")}
+                className={cn(
+                  "rounded-md px-2.5 py-0.5 font-medium cursor-pointer transition-colors",
+                  method === "pca"
+                    ? "bg-[var(--accent-primary)] font-semibold text-slate-950"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                PCA
+              </button>
+              <button
+                type="button"
+                title="UMAP — non-linear projection that separates local semantic clusters"
+                onClick={() => setMethod("umap")}
+                className={cn(
+                  "rounded-md px-2.5 py-0.5 font-medium cursor-pointer transition-colors",
+                  method === "umap"
+                    ? "bg-[var(--accent-ai)] text-white"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                UMAP
+              </button>
+            </div>
+
+            <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
+              <button
+                type="button"
+                title="Flat 2D scatter plot"
+                onClick={() => setDims(2)}
+                className={cn(
+                  "rounded-md px-2 py-0.5 font-mono cursor-pointer transition-colors",
+                  dims === 2
+                    ? "bg-[var(--bg-elevated)] font-semibold text-[var(--text-primary)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                2D
+              </button>
+              <button
+                type="button"
+                title="Interactive 3D scatter plot (drag to rotate)"
+                onClick={() => setDims(3)}
+                className={cn(
+                  "rounded-md px-2 py-0.5 font-mono cursor-pointer transition-colors",
+                  dims === 3
+                    ? "bg-[var(--bg-elevated)] font-semibold text-[var(--text-primary)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                3D
+              </button>
+            </div>
+
             {projection && (
               <span className="font-mono text-[11px] text-[var(--text-muted)]">
                 {totalVectors != null && totalVectors > records.length
-                  ? `${records.length.toLocaleString()} of ${totalVectors.toLocaleString()} pts`
+                  ? `${records.length.toLocaleString()} / ${totalVectors.toLocaleString()} pts`
                   : `${records.length.toLocaleString()} pts`}{" "}
                 · {projection.elapsed_ms} ms
                 {projection.explained_variance.length > 0 &&
@@ -456,64 +505,7 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
-              <button
-                type="button"
-                title="PCA — fast linear projection preserving global variance"
-                onClick={() => setMethod("pca")}
-                className={cn(
-                  "rounded-md px-2 py-0.5 font-medium cursor-pointer",
-                  method === "pca"
-                    ? "bg-[var(--accent-primary)] text-slate-950 font-semibold"
-                    : "text-[var(--text-secondary)]",
-                )}
-              >
-                PCA
-              </button>
-              <button
-                type="button"
-                title="UMAP — non-linear projection that separates local semantic clusters"
-                onClick={() => setMethod("umap")}
-                className={cn(
-                  "rounded-md px-2 py-0.5 font-medium cursor-pointer",
-                  method === "umap"
-                    ? "bg-[var(--accent-ai)] text-white"
-                    : "text-[var(--text-secondary)]",
-                )}
-              >
-                UMAP
-              </button>
-            </div>
-
-            <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
-              <button
-                type="button"
-                title="Flat 2D scatter plot"
-                onClick={() => setDims(2)}
-                className={cn(
-                  "rounded-md px-2 py-0.5 font-mono cursor-pointer",
-                  dims === 2
-                    ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold"
-                    : "text-[var(--text-muted)]",
-                )}
-              >
-                2D
-              </button>
-              <button
-                type="button"
-                title="Interactive 3D scatter plot (drag to rotate)"
-                onClick={() => setDims(3)}
-                className={cn(
-                  "rounded-md px-2 py-0.5 font-mono cursor-pointer",
-                  dims === 3
-                    ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold"
-                    : "text-[var(--text-muted)]",
-                )}
-              >
-                3D
-              </button>
-            </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
 
             <div
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5"

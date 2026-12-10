@@ -50,7 +50,11 @@ pub async fn delete_collection_impl(
     adapter
         .delete_collection(collection)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let ConnectionTarget::LocalInstance { instance_id } = target {
+        pm.refresh_instance_disk_bytes(instance_id).await;
+    }
+    Ok(())
 }
 
 pub async fn browse_records_impl(

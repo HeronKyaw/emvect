@@ -231,8 +231,8 @@ describe("Engine Store & Local Runtimes", () => {
       ).toBe(true);
     });
 
-    // View logs and clear logs
-    await user.click(screen.getByTitle("View Logs"));
+    // View logs (reuses Explorer Logs tab) and clear logs
+    await user.click(screen.getByRole("button", { name: /^Logs$/i }));
     expect(
       await screen.findByText(/Qdrant HTTP listening on 127\.0\.0\.1:6333/i),
     ).toBeInTheDocument();
@@ -243,8 +243,11 @@ describe("Engine Store & Local Runtimes", () => {
       );
     });
 
-    // Open Create Instance Modal and create a new instance
-    await user.click(screen.getByRole("button", { name: /New Instance/i }));
+    // Return to Local Runtimes, open Create Instance Modal and create a new instance
+    await user.click(
+      within(nav).getByRole("button", { name: /Local Runtimes/i }),
+    );
+    await user.click(await screen.findByRole("button", { name: /New Instance/i }));
     const dialog = await screen.findByRole("dialog");
     const nameInput = within(dialog).getByPlaceholderText(
       "e.g. Local Qdrant Dev",

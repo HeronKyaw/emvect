@@ -34,7 +34,10 @@ describe("Full-Module & Adversarial End-User Edge Cases", () => {
     await user.click(
       within(nav).getByRole("button", { name: /Local Runtimes/i }),
     );
-    await user.click(screen.getByTitle("Delete Instance"));
+    await user.click(screen.getByTitle("More actions"));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Delete Instance/i }),
+    );
 
     const dialog = await screen.findByRole("dialog");
     await user.click(
@@ -248,8 +251,9 @@ describe("Full-Module & Adversarial End-User Edge Cases", () => {
       (screen.getByPlaceholderText(/^value$/i) as HTMLInputElement).value,
     ).toBe("python");
 
-    // Open IndexManagerModal: empty field disables Create Index; valid field creates index
-    await user.click(screen.getByRole("button", { name: /Indexes/i }));
+    // Open IndexManagerModal via Collection actions menu: empty field disables Create Index; valid field creates index
+    await user.click(screen.getByTitle("Collection actions"));
+    await user.click(screen.getByRole("menuitem", { name: /Manage Indexes/i }));
     const idxDialog = await screen.findByRole("dialog");
     expect(
       within(idxDialog).getByRole("button", { name: /Create Index/i }),
@@ -357,7 +361,7 @@ describe("Full-Module & Adversarial End-User Edge Cases", () => {
     expect(await screen.findByText("Local Qdrant Dev")).toBeInTheDocument();
 
     // Edit running instance
-    await user.click(screen.getByTitle("Edit / Rename Instance"));
+    await user.click(screen.getByTitle("Edit Instance"));
     const dialog = await screen.findByRole("dialog");
 
     // Running banner shown, own port should NOT show "In Use"

@@ -234,3 +234,14 @@ export interface CleanupResult {
   removed_ids: string[];
   skipped: string[];
 }
+
+export interface CompactInstanceResult {
+  instance_id: string;
+  engine_type: string;
+  before_bytes: number;
+  after_bytes: number;
+  freed_bytes: number;
+  restarted: boolean;
+  pruned_segments: number;
+  summary: string;
+}

@@ -2,6 +2,12 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { toast } from "@/components/ui/toast";
 import { deleteCollection as ipcDeleteCollection } from "@/ipc/explorer";
+import {
+  compactInstance as ipcCompactInstance,
+  supportsInstanceCompaction,
+} from "@/ipc/instances";
+import { formatBytes } from "@/lib/format";
+import { useRuntimeStore } from "@/stores/useRuntimeStore";
 import { isTauriRuntime } from "@/ipc/system";
 import {
   cancelMigration as ipcCancelMigration,
@@ -16,7 +22,12 @@ import type { ConnectionTarget } from "@/types/explorer";
 
 export type TransferJobKind = "documents" | "import" | "export";
 
-export type BackgroundTaskKind = "backup" | "restore" | "migration" | "delete";
+export type BackgroundTaskKind =
+  | "backup"
+  | "restore"
+  | "migration"
+  | "delete"
+  | "compact";
 
 export interface BackgroundTask {
   id: string;
@@ -88,6 +99,11 @@ interface TransferState {
     target: ConnectionTarget,
     collection: string,
     connectionName: string,
+  ) => Promise<boolean>;
+  compactInstanceInBackground: (
+    instanceId: string,
+    instanceName: string,
+    wasRunning: boolean,
   ) => Promise<boolean>;
   startBackgroundTask: (
     task: Omit<BackgroundTask, "id" | "startedAt">,
@@ -182,11 +198,13 @@ export const useTransferStore = create<TransferState>((set, get) => ({
         toast.info(
           `Migration stopped (${res.migrated.toLocaleString()} migrated)`,
           `Stopped before completing ${meta.sourceCollection} → ${meta.destCollection}`,
+          { persist: true },
         );
       } else if (res.failed === 0) {
         toast.success(
           `Migrated ${res.migrated.toLocaleString()} records`,
           `Moved to ${meta.destLabel} · ${meta.destCollection}`,
+          { persist: true },
         );
       } else {
         toast.error(
@@ -249,11 +267,82 @@ export const useTransferStore = create<TransferState>((set, get) => ({
       await ipcDeleteCollection(target, collection);
       const tabsState = useTabsStore.getState();
       tabsState.closeTabsForCollection(connectionKey, collection);
-      toast.success(`Deleted collection "${collection}"`);
       void tabsState.refreshConnectionCollections(connectionKey, target);
+
+      const runtimeState = useRuntimeStore.getState();
+      if (target.kind === "local_instance") {
+        void runtimeState.refreshInstances();
+        const inst = runtimeState.instances.find(
+          (i) => i.id === target.instance_id,
+        );
+        if (inst && supportsInstanceCompaction(inst.engine_type)) {
+          toast.success(
+            `Deleted collection "${collection}"`,
+            `${inst.name} keeps freed SQLite pages on disk until compacted.`,
+            {
+              persist: true,
+              action: {
+                label: "Compact Storage",
+                onClick: () =>
+                  useRuntimeStore.getState().openCompactInstanceModal(inst.id),
+              },
+            },
+          );
+          return true;
+        }
+      }
+
+      toast.success(`Deleted collection "${collection}"`, undefined, {
+        persist: true,
+      });
       return true;
     } catch (err: unknown) {
       toast.error(`Failed to delete "${collection}"`, formatUserError(err));
+      return false;
+    } finally {
+      get().finishBackgroundTask(taskId);
+    }
+  },
+
+  compactInstanceInBackground: async (instanceId, instanceName, wasRunning) => {
+    const resourceKey = `compact:${instanceId}`;
+    if (
+      get().backgroundTasks.some(
+        (t) => t.kind === "compact" && t.resourceKey === resourceKey,
+      )
+    ) {
+      return false;
+    }
+
+    const taskId = get().startBackgroundTask({
+      kind: "compact",
+      title: `Compacting ${instanceName}`,
+      detail: wasRunning
+        ? "Stopping database, vacuuming storage, and restarting..."
+        : "Vacuuming storage to reclaim disk space...",
+      resourceKey,
+    });
+    toast.info(
+      `Compacting "${instanceName}"...`,
+      "Running in the background. You can keep working while storage is compacted.",
+    );
+
+    try {
+      const res = await ipcCompactInstance(instanceId);
+      await useRuntimeStore.getState().refreshInstances();
+      const freedText =
+        res.freed_bytes > 0
+          ? `Freed ${formatBytes(res.freed_bytes)} (${formatBytes(res.before_bytes)} → ${formatBytes(res.after_bytes)}).`
+          : `Disk usage is already optimal (${formatBytes(res.after_bytes)}).`;
+      const restartNote = res.restarted ? " Instance restarted." : "";
+      toast.success(
+        `Compacted ${instanceName}`,
+        `${freedText}${restartNote}`,
+        { persist: true },
+      );
+      return true;
+    } catch (err: unknown) {
+      toast.error(`Failed to compact ${instanceName}`, formatUserError(err));
       return false;
     } finally {
       get().finishBackgroundTask(taskId);

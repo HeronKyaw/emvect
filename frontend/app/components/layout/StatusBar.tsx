@@ -234,7 +234,9 @@ export function StatusBar() {
     setStoppingAll(true);
     try {
       const results = await stopAllInstances();
-      toast.info(`Stopped ${results.length} running service(s)`);
+      toast.info(`Stopped ${results.length} running service(s)`, undefined, {
+        persist: results.length > 0,
+      });
       await refreshInstances();
     } catch (err: unknown) {
       toast.error(

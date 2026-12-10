@@ -1,7 +1,10 @@
 import * as React from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { ImportExportModal } from "@/components/explorer/ImportExportModal";
+import {
+  ImportExportModal,
+  type ImportExportMode,
+} from "@/components/explorer/ImportExportModal";
 import { ExplorerWorkspace } from "@/components/explorer/ExplorerWorkspace";
 import { MigrationsPage } from "@/components/explorer/MigrationsPage";
 import { MigrationWizardModal } from "@/components/explorer/MigrationWizardModal";
@@ -11,6 +14,7 @@ import { AdaptiveTitlebar } from "@/components/layout/AdaptiveTitlebar";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { StatusBar } from "@/components/layout/StatusBar";
 import { UpdateBanner } from "@/components/layout/UpdateBanner";
+import { CompactInstanceDialog } from "@/components/manager/CompactInstanceDialog";
 import { CreateInstanceModal } from "@/components/manager/CreateInstanceModal";
 import { EngineCatalog } from "@/components/manager/EngineCatalog";
 import { ServicesDashboard } from "@/components/manager/ServicesDashboard";
@@ -88,6 +92,9 @@ export function App() {
     VectorRecord[] | null
   >(null);
   const [transferReadOnly, setTransferReadOnly] = React.useState(false);
+  const [transferMode, setTransferMode] =
+    React.useState<ImportExportMode>("import");
+  const [transferLockMode, setTransferLockMode] = React.useState(false);
   const [migrateModalOpen, setMigrateModalOpen] = React.useState(false);
   const [migrateSourceTarget, setMigrateSourceTarget] =
     React.useState<ConnectionTarget | null>(null);
@@ -285,6 +292,7 @@ export function App() {
         toast.success(
           `Backup complete (${formatBytes(res.size_bytes)})`,
           res.zip_path,
+          { persist: true },
         );
         await refreshInstances();
       } finally {
@@ -314,7 +322,9 @@ export function App() {
       });
       try {
         await restoreInstance(inst.id, src);
-        toast.success(`Restored snapshot for "${inst.name}"`);
+        toast.success(`Restored snapshot for "${inst.name}"`, undefined, {
+          persist: true,
+        });
         await refreshInstances();
       } finally {
         useTransferStore.getState().finishBackgroundTask(taskId);
@@ -399,12 +409,15 @@ export function App() {
                         collection,
                         _schema,
                         readOnly,
+                        mode,
                       ) => {
                         setTransferConnectionKey(connectionKey);
                         setTransferTarget(target);
                         setTransferCollection(collection);
                         setTransferSearchRecords(null);
                         setTransferReadOnly(readOnly);
+                        setTransferMode(mode ?? (readOnly ? "export" : "import"));
+                        setTransferLockMode(Boolean(mode));
                         setTransferModalOpen(true);
                       }}
                       onOpenMigrate={(target, collection, schema) => {
@@ -419,6 +432,8 @@ export function App() {
                         setTransferCollection("search-results");
                         setTransferSearchRecords(records);
                         setTransferReadOnly(false);
+                        setTransferMode("export");
+                        setTransferLockMode(true);
                         setTransferModalOpen(true);
                       }}
                     />
@@ -464,6 +479,7 @@ export function App() {
 
         <SettingsModal />
         <CreateInstanceModal onPickDirectory={handlePickDirectory} />
+        <CompactInstanceDialog />
         <RemoteConnectionModal />
         <ImportExportModal
           open={transferModalOpen}
@@ -473,6 +489,8 @@ export function App() {
           collection={transferCollection}
           searchRecords={transferSearchRecords}
           readOnly={transferReadOnly}
+          initialMode={transferMode}
+          lockMode={transferLockMode}
           onImported={(connKey, target, collection) => {
             if (connKey && collection) {
               useTabsStore

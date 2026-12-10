@@ -2,8 +2,6 @@ import * as React from "react";
 import {
   ArrowLeftRight,
   Bookmark,
-  BookmarkPlus,
-  Code2,
   Download,
   History,
   Loader2,
@@ -14,7 +12,6 @@ import {
 } from "lucide-react";
 import { MetadataDrawer } from "@/components/explorer/MetadataDrawer";
 import { RecordTable } from "@/components/explorer/RecordTable";
-import { SnippetModal } from "@/components/explorer/SnippetModal";
 import { EmbeddingProfilesPanel } from "@/components/search/EmbeddingProfilesPanel";
 import { FilterBuilder } from "@/components/search/FilterBuilder";
 import { ScoreChart } from "@/components/search/ScoreChart";
@@ -36,10 +33,8 @@ import {
   upsertRecords,
 } from "@/ipc/explorer";
 import { isTauriRuntime } from "@/ipc/system";
-import { generateSearchSnippets } from "@/lib/snippets";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/useAppStore";
-import { useRuntimeStore } from "@/stores/useRuntimeStore";
 import { useTabsStore, type WorkspaceTab } from "@/stores/useTabsStore";
 import type {
   FilterSpec,
@@ -68,15 +63,12 @@ export function SearchPlayground({
   readOnly?: boolean;
   onExportSearchResults?: (records: VectorRecord[]) => void;
 }) {
-  const instances = useRuntimeStore((s) => s.instances);
-  const remoteConnections = useTabsStore((s) => s.remoteConnections);
   const embeddingProfiles = useTabsStore((s) => s.embeddingProfiles);
   const updateTab = useTabsStore((s) => s.updateTab);
   const openSearchTab = useTabsStore((s) => s.openSearchTab);
 
   const [running, setRunning] = React.useState(false);
   const [profileDialogOpen, setProfileDialogOpen] = React.useState(false);
-  const [snippetOpen, setSnippetOpen] = React.useState(false);
   const [compareMode, setCompareMode] = React.useState(false);
 
   const isMac = useAppStore((s) => s.appStatus?.platform.os === "macos");
@@ -84,6 +76,28 @@ export function SearchPlayground({
   const [presetsOpen, setPresetsOpen] = React.useState(false);
   const [savePresetOpen, setSavePresetOpen] = React.useState(false);
   const [presetName, setPresetName] = React.useState("");
+
+  React.useEffect(() => {
+    if (!historyOpen && !presetsOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-search-popover]")) return;
+      setHistoryOpen(false);
+      setPresetsOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setHistoryOpen(false);
+        setPresetsOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [historyOpen, presetsOpen]);
   const [historyItems, setHistoryItems] = React.useState<SearchHistoryItem[]>(
     [],
   );
@@ -134,75 +148,6 @@ export function SearchPlayground({
     setHistoryOpen(false);
     setPresetsOpen(false);
   };
-
-  const searchSnippets = React.useMemo(() => {
-    let parsedVec: number[] | undefined;
-    try {
-      const raw = tab.searchVectorText.trim();
-      if (raw) {
-        const arr = raw.startsWith("[")
-          ? JSON.parse(raw)
-          : raw
-              .split(/[\s,]+/)
-              .filter(Boolean)
-              .map(Number);
-        if (
-          Array.isArray(arr) &&
-          arr.every((n) => typeof n === "number" && Number.isFinite(n))
-        ) {
-          parsedVec = arr;
-        }
-      }
-    } catch {
-      // Ignore partial vector edits
-    }
-
-    const target = tab.target;
-    if (target?.kind === "local_instance") {
-      const inst = instances.find((i) => i.id === target.instance_id);
-      return generateSearchSnippets({
-        name: inst?.name ?? "Local Instance",
-        engineType: inst?.engine_type ?? "qdrant",
-        host: inst?.host,
-        port: inst?.port,
-        dataDir: inst?.data_dir,
-        hasAuth: false,
-        collection: tab.collection ?? "collection",
-        topK: tab.searchTopK,
-        scoreThreshold: tab.searchScoreThreshold,
-        filter: tab.filter,
-        queryVector: parsedVec,
-        queryText: tab.searchMode === "text" ? tab.searchText : undefined,
-      });
-    }
-    if (target?.kind === "remote_connection") {
-      const conn = remoteConnections.find(
-        (r) => r.id === target.connection_id,
-      );
-      return generateSearchSnippets({
-        name: conn?.name ?? "Remote Connection",
-        engineType: conn?.engine_type ?? "qdrant",
-        endpointUrl: conn?.endpoint_url,
-        hasAuth: conn ? conn.auth_type !== "none" : false,
-        collection: tab.collection ?? "collection",
-        topK: tab.searchTopK,
-        scoreThreshold: tab.searchScoreThreshold,
-        filter: tab.filter,
-        queryVector: parsedVec,
-        queryText: tab.searchMode === "text" ? tab.searchText : undefined,
-      });
-    }
-    return generateSearchSnippets({
-      name: "Vector DB",
-      engineType: "qdrant",
-      collection: tab.collection ?? "collection",
-      topK: tab.searchTopK,
-      scoreThreshold: tab.searchScoreThreshold,
-      filter: tab.filter,
-      queryVector: parsedVec,
-      queryText: tab.searchMode === "text" ? tab.searchText : undefined,
-    });
-  }, [tab, instances, remoteConnections]);
 
   const handleRunSearch = async () => {
     if (!tab.target || !tab.collection || running) return;
@@ -352,25 +297,66 @@ export function SearchPlayground({
           compareMode && "overflow-hidden",
         )}
       >
-        {/* Top Mode Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2">
+        {/* Unified Compact Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-4 py-2">
           <div className="flex items-center gap-2">
-            <Badge variant="ai">
-              <Sparkles className="h-3 w-3" />
-              Search Playground
-            </Badge>
-            <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
-              {tab.collection}
-            </span>
+            {compareMode ? (
+              <>
+                <Badge variant="ai">
+                  <Sparkles className="h-3 w-3" />
+                  Compare A/B
+                </Badge>
+                <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                  {tab.collection}
+                </span>
+              </>
+            ) : (
+              <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => updateTab(tab.id, { searchMode: "text" })}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 font-medium cursor-pointer transition-colors",
+                    tab.searchMode === "text"
+                      ? "bg-[var(--accent-ai)] text-white"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                  )}
+                >
+                  Semantic Text
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateTab(tab.id, { searchMode: "vector" })}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 font-medium cursor-pointer transition-colors",
+                    tab.searchMode === "vector"
+                      ? "bg-[var(--accent-primary)] font-semibold text-slate-950"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                  )}
+                >
+                  Raw Vector
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {!compareMode && (
+            {compareMode ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setCompareMode(false)}
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                Exit Compare
+              </Button>
+            ) : (
               <>
-                <div className="relative">
+                <div className="relative" data-search-popover>
                   <Button
                     type="button"
-                    variant={historyOpen ? "secondary" : "outline"}
+                    variant={historyOpen ? "secondary" : "ghost"}
                     size="sm"
                     onClick={() => {
                       setHistoryOpen((v) => !v);
@@ -378,7 +364,12 @@ export function SearchPlayground({
                     }}
                   >
                     <History className="h-3.5 w-3.5" />
-                    History ({historyItems.length})
+                    History
+                    {historyItems.length > 0 && (
+                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                        {historyItems.length}
+                      </span>
+                    )}
                   </Button>
                   {historyOpen && (
                     <div className="absolute right-0 z-30 mt-1.5 w-80 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-2 shadow-2xl">
@@ -443,10 +434,10 @@ export function SearchPlayground({
                   )}
                 </div>
 
-                <div className="relative">
+                <div className="relative" data-search-popover>
                   <Button
                     type="button"
-                    variant={presetsOpen ? "secondary" : "outline"}
+                    variant={presetsOpen ? "secondary" : "ghost"}
                     size="sm"
                     onClick={() => {
                       setPresetsOpen((v) => !v);
@@ -454,7 +445,12 @@ export function SearchPlayground({
                     }}
                   >
                     <Bookmark className="h-3.5 w-3.5" />
-                    Presets ({presetItems.length})
+                    Presets
+                    {presetItems.length > 0 && (
+                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                        {presetItems.length}
+                      </span>
+                    )}
                   </Button>
                   {presetsOpen && (
                     <div className="absolute right-0 z-30 mt-1.5 w-80 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-2 shadow-2xl">
@@ -520,29 +516,45 @@ export function SearchPlayground({
 
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
-                  onClick={() => setSnippetOpen(true)}
+                  onClick={() => {
+                    setCompareMode(true);
+                    setHistoryOpen(false);
+                    setPresetsOpen(false);
+                  }}
                 >
-                  <Code2 className="h-3.5 w-3.5" />
-                  Copy as Code
+                  <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--accent-ai)]" />
+                  Compare A/B
+                </Button>
+
+                {onExportSearchResults && tab.searchResults.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onExportSearchResults(tab.searchResults)}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export
+                  </Button>
+                )}
+
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={running}
+                  onClick={() => void handleRunSearch()}
+                >
+                  {running ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                  )}
+                  Run Search
                 </Button>
               </>
             )}
-
-            <Button
-              type="button"
-              variant={compareMode ? "default" : "secondary"}
-              size="sm"
-              onClick={() => {
-                setCompareMode((v) => !v);
-                setHistoryOpen(false);
-                setPresetsOpen(false);
-              }}
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              {compareMode ? "Exit Compare" : "Compare A/B"}
-            </Button>
           </div>
         </div>
 
@@ -550,77 +562,10 @@ export function SearchPlayground({
           <SearchComparePane tab={tab} />
         ) : (
           <>
-            {/* Controls Header */}
-            <div className="space-y-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => updateTab(tab.id, { searchMode: "text" })}
-                    className={cn(
-                      "rounded-md px-2.5 py-1 font-medium cursor-pointer",
-                      tab.searchMode === "text"
-                        ? "bg-[var(--accent-ai)] text-white"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
-                    )}
-                  >
-                    Semantic Text
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateTab(tab.id, { searchMode: "vector" })}
-                    className={cn(
-                      "rounded-md px-2.5 py-1 font-medium cursor-pointer",
-                      tab.searchMode === "vector"
-                        ? "bg-[var(--accent-primary)] text-slate-950 font-semibold"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
-                    )}
-                  >
-                    Raw Vector
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {onExportSearchResults && tab.searchResults.length > 0 && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onExportSearchResults(tab.searchResults)}
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      Export Results
-                    </Button>
-                  )}
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSavePresetOpen(true)}
-                  >
-                    <BookmarkPlus className="h-3.5 w-3.5" />
-                    Save Preset
-                  </Button>
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={running}
-                    onClick={() => void handleRunSearch()}
-                  >
-                    {running ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                    )}
-                    Run Search
-                  </Button>
-                </div>
-              </div>
-
+            {/* Compact Query, Parameters & Filter Controls */}
+            <div className="space-y-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2.5">
               {tab.searchMode === "text" ? (
-                <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_240px]">
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_220px]">
                   <input
                     type="text"
                     value={tab.searchText}
@@ -634,15 +579,15 @@ export function SearchPlayground({
                       }
                     }}
                     placeholder={`Enter natural language query (${isMac ? "⌘+Enter" : "Ctrl+Enter"} to search)...`}
-                    className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
+                    className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
                   />
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     <select
                       value={activeProfileId}
                       onChange={(e) =>
                         updateTab(tab.id, { searchProfileId: e.target.value })
                       }
-                      className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
                     >
                       {embeddingProfiles.length === 0 ? (
                         <option value="">No embedding profile</option>
@@ -658,7 +603,7 @@ export function SearchPlayground({
                       type="button"
                       variant="secondary"
                       size="icon"
-                      className="h-9 w-9 shrink-0"
+                      className="h-8 w-8 shrink-0"
                       title="Manage Embedding Profiles"
                       onClick={() => setProfileDialogOpen(true)}
                     >
@@ -678,10 +623,10 @@ export function SearchPlayground({
                 />
               )}
 
-              {/* Top-K & Score Threshold */}
-              <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--text-secondary)]">
-                <label className="flex items-center gap-2">
-                  <span>Top-K:</span>
+              {/* Row 2: Compact Parameters */}
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                <label className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5">
+                  <span className="text-[var(--text-muted)]">Top-K</span>
                   <input
                     type="number"
                     min={1}
@@ -692,12 +637,12 @@ export function SearchPlayground({
                         searchTopK: Math.max(1, Number(e.target.value)),
                       })
                     }
-                    className="h-7 w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
+                    className="w-11 bg-transparent text-right font-mono text-xs text-[var(--text-primary)] focus:outline-none"
                   />
                 </label>
 
-                <label className="flex items-center gap-2">
-                  <span>Min Score:</span>
+                <label className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5">
+                  <span className="text-[var(--text-muted)]">Min Score</span>
                   <input
                     type="range"
                     min={0}
@@ -710,16 +655,19 @@ export function SearchPlayground({
                         searchScoreThreshold: v > 0 ? v : null,
                       });
                     }}
-                    className="accent-[var(--accent-secondary)]"
+                    className="h-1.5 w-24 accent-[var(--accent-secondary)] cursor-pointer"
                   />
-                  <span className="w-10 font-mono text-[var(--text-primary)]">
+                  <span className="w-8 text-right font-mono text-[11px] text-[var(--text-primary)]">
                     {tab.searchScoreThreshold != null
                       ? tab.searchScoreThreshold.toFixed(2)
                       : "any"}
                   </span>
                 </label>
 
-                <label className="flex items-center gap-1.5 cursor-pointer">
+                <label
+                  title="Include raw embedding vectors in search results (uncheck for faster remote queries)"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 cursor-pointer"
+                >
                   <input
                     type="checkbox"
                     checked={tab.includeVectors}
@@ -728,10 +676,11 @@ export function SearchPlayground({
                     }
                     className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
                   />
-                  <span>Include vectors</span>
+                  <span>Return Embeddings</span>
                 </label>
               </div>
 
+              {/* Row 3: Full-Width Metadata Filters */}
               <FilterBuilder
                 value={tab.filter}
                 onChange={(filter) => updateTab(tab.id, { filter })}
@@ -770,7 +719,9 @@ export function SearchPlayground({
                 if (!tab.target || !tab.collection) return;
                 void deleteRecords(tab.target, tab.collection, ids)
                   .then(() => {
-                    toast.info(`Deleted ${ids.length} record(s)`);
+                    toast.info(`Deleted ${ids.length} record(s)`, undefined, {
+                      persist: true,
+                    });
                     updateTab(tab.id, {
                       searchResults: tab.searchResults.filter(
                         (r) => !ids.includes(r.id),
@@ -898,13 +849,6 @@ export function SearchPlayground({
           </div>
         </form>
       </Dialog>
-
-      <SnippetModal
-        open={snippetOpen}
-        onOpenChange={setSnippetOpen}
-        title={`Search Snippet · ${tab.collection ?? ""}`}
-        snippets={searchSnippets}
-      />
     </div>
   );
 }

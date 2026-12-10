@@ -1,5 +1,6 @@
 pub mod autostart;
 pub mod backup;
+pub mod compact;
 pub mod debug_log;
 pub mod logs;
 pub mod metrics;

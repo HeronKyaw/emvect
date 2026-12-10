@@ -79,6 +79,7 @@ interface RuntimeState {
   createModalOpen: boolean;
   editingInstance: InstanceRecord | null;
   createModalDefaultEngine: string | null;
+  compactModalInstanceId: string | null;
 
   refreshAll: () => Promise<void>;
   refreshCatalogAndInstalled: () => Promise<void>;
@@ -113,6 +114,8 @@ interface RuntimeState {
   openCreateInstanceModal: (defaultEngine?: string) => void;
   openEditInstanceModal: (instance: InstanceRecord) => void;
   closeInstanceModal: () => void;
+  openCompactInstanceModal: (instanceId: string) => void;
+  closeCompactInstanceModal: () => void;
   setInstanceLogs: (instanceId: string, entries: LogEntry[]) => void;
   appendInstanceLog: (instanceId: string, entry: LogEntry) => void;
   applyMetricsSummary: (summary: SystemMetricsSummary) => void;
@@ -147,6 +150,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   createModalOpen: false,
   editingInstance: null,
   createModalDefaultEngine: null,
+  compactModalInstanceId: null,
 
   refreshAll: async () => {
     set({ loading: true });
@@ -247,6 +251,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         isBuiltIn
           ? "Embedded zero-daemon runtime enabled."
           : "SHA-256 verified and extracted cleanly.",
+        { persist: true },
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -338,7 +343,9 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
     try {
       await uninstallEngine(installedId);
       await get().refreshCatalogAndInstalled();
-      toast.info(`Uninstalled ${displayName} v${version}`);
+      toast.info(`Uninstalled ${displayName} v${version}`, undefined, {
+        persist: true,
+      });
       return true;
     } catch (err: unknown) {
       toast.error(
@@ -407,6 +414,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         toast.success(
           `Cleaned up ${result.removed_count} unused engine(s)`,
           `Freed ${formatBytes(result.freed_bytes)} of disk space.`,
+          { persist: true },
         );
       } else {
         toast.info("Nothing to clean up", "All installed engines are in use.");
@@ -509,6 +517,11 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
       editingInstance: null,
       createModalDefaultEngine: null,
     }),
+
+  openCompactInstanceModal: (instanceId) =>
+    set({ compactModalInstanceId: instanceId }),
+
+  closeCompactInstanceModal: () => set({ compactModalInstanceId: null }),
 
   setInstanceLogs: (instanceId, entries) =>
     set((s) => ({

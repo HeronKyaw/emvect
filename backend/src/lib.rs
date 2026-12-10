@@ -314,6 +314,7 @@ pub fn run() {
             commands::instances::clear_instance_logs,
             commands::instances::check_port_available,
             commands::instances::suggest_available_port,
+            commands::instances::compact_instance,
             commands::groups_tags::list_groups,
             commands::groups_tags::create_group,
             commands::groups_tags::update_group,

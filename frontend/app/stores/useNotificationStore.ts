@@ -54,15 +54,16 @@ export const useNotificationStore = create<NotificationState>((set) => ({
     set((state) => ({
       drawerOpen,
       focusedId: drawerOpen ? state.focusedId : null,
+      items: drawerOpen
+        ? state.items.map((n) => (n.read ? n : { ...n, read: true }))
+        : state.items,
     })),
 
   openCenter: (focusId) =>
     set((state) => ({
       drawerOpen: true,
       focusedId: focusId ?? null,
-      items: focusId
-        ? state.items.map((n) => (n.id === focusId ? { ...n, read: true } : n))
-        : state.items,
+      items: state.items.map((n) => (n.read ? n : { ...n, read: true })),
     })),
 
   markRead: (id) =>

@@ -4,7 +4,6 @@ import {
   AlertCircle,
   Bell,
   Bug,
-  CheckCheck,
   CheckCircle2,
   ClipboardCopy,
   Download,
@@ -74,7 +73,6 @@ export function ActivityCenterButton({
   const focusedNotificationId = useNotificationStore((s) => s.focusedId);
   const setNotificationsOpen = useNotificationStore((s) => s.setDrawerOpen);
   const markNotificationRead = useNotificationStore((s) => s.markRead);
-  const markAllNotificationsRead = useNotificationStore((s) => s.markAllRead);
   const removeNotification = useNotificationStore((s) => s.remove);
   const clearAllNotifications = useNotificationStore((s) => s.clearAll);
 
@@ -877,16 +875,6 @@ export function ActivityCenterButton({
                 : ""}
             </span>
             <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={unreadNotifications === 0}
-                onClick={markAllNotificationsRead}
-                title="Mark all as read"
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[var(--text-muted)]"
-              >
-                <CheckCheck className="h-3 w-3" />
-                Read all
-              </button>
               <button
                 type="button"
                 disabled={notificationItems.length === 0}

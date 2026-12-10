@@ -6,7 +6,9 @@ import {
   Boxes,
   Code2,
   Database,
+  HardDrive,
   Moon,
+  MoreHorizontal,
   Pencil,
   Play,
   Plus,
@@ -19,7 +21,6 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SnippetModal } from "@/components/explorer/SnippetModal";
-import { LogViewer } from "@/components/manager/LogViewer";
 import { ResourceMeters } from "@/components/manager/ResourceMeters";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ import {
   stopAllInstances,
   stopIdleInstances,
   stopInstance,
+  supportsInstanceCompaction,
   updateInstance,
 } from "@/ipc/instances";
 import { isEmbeddedEngine } from "@/lib/engineVersions";
@@ -44,6 +46,7 @@ import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/useAppStore";
 import { useRuntimeStore } from "@/stores/useRuntimeStore";
 import { useTabsStore } from "@/stores/useTabsStore";
+import { useTransferStore } from "@/stores/useTransferStore";
 import type { InstanceRecord, InstanceStatus } from "@/types/runtime";
 
 export function ServicesDashboard({
@@ -61,16 +64,16 @@ export function ServicesDashboard({
   const metrics = useRuntimeStore((s) => s.metrics);
   const totalRamBytes = useRuntimeStore((s) => s.totalRamBytes);
   const runningCount = useRuntimeStore((s) => s.runningCount);
-  const activeLogInstanceId = useRuntimeStore((s) => s.activeLogInstanceId);
-  const setActiveLogInstanceId = useRuntimeStore(
-    (s) => s.setActiveLogInstanceId,
-  );
   const openCreateInstanceModal = useRuntimeStore(
     (s) => s.openCreateInstanceModal,
   );
   const openEditInstanceModal = useRuntimeStore(
     (s) => s.openEditInstanceModal,
   );
+  const openCompactInstanceModal = useRuntimeStore(
+    (s) => s.openCompactInstanceModal,
+  );
+  const backgroundTasks = useTransferStore((s) => s.backgroundTasks);
   const refreshInstances = useRuntimeStore((s) => s.refreshInstances);
   const selectedConnectionKey = useRuntimeStore((s) => s.selectedConnectionKey);
   const setSelectedConnectionKey = useRuntimeStore(
@@ -80,14 +83,34 @@ export function ServicesDashboard({
   const clearConnectionCollections = useTabsStore(
     (s) => s.clearConnectionCollections,
   );
+  const openLogsTab = useTabsStore((s) => s.openLogsTab);
   const setActiveSection = useAppStore((s) => s.setActiveSection);
 
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] =
     React.useState<InstanceRecord | null>(null);
   const [deleteDataFlag, setDeleteDataFlag] = React.useState(false);
   const [snippetInstance, setSnippetInstance] =
     React.useState<InstanceRecord | null>(null);
+
+  React.useEffect(() => {
+    if (!openMenuId) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-instance-menu]")) return;
+      setOpenMenuId(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenuId(null);
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openMenuId]);
 
   const snippetInstanceSnippets = React.useMemo(
     () =>
@@ -113,11 +136,12 @@ export function ServicesDashboard({
     id: string,
     action: () => Promise<unknown>,
     successMsg: string,
+    persistNotification = true,
   ) => {
     setBusyId(id);
     try {
       await action();
-      toast.success(successMsg);
+      toast.success(successMsg, undefined, { persist: persistNotification });
       await refreshInstances();
     } catch (err: unknown) {
       toast.error(
@@ -127,6 +151,12 @@ export function ServicesDashboard({
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleOpenLogs = (inst: InstanceRecord) => {
+    setSelectedConnectionKey(`local:${inst.id}`);
+    openLogsTab(inst.id, inst.name);
+    setActiveSection("explorer");
   };
 
   const handleConfirmDelete = async () => {
@@ -145,17 +175,17 @@ export function ServicesDashboard({
         }
       },
       `Deleted instance "${target.name}"`,
+      true,
     );
-    if (activeLogInstanceId === target.id) {
-      setActiveLogInstanceId(null);
-    }
     setDeleteDataFlag(false);
   };
 
   const handleStopAll = async () => {
     try {
       const results = await stopAllInstances();
-      toast.info(`Stopped ${results.length} running service(s)`);
+      toast.info(`Stopped ${results.length} running service(s)`, undefined, {
+        persist: results.length > 0,
+      });
       await refreshInstances();
     } catch (err: unknown) {
       toast.error(
@@ -172,6 +202,8 @@ export function ServicesDashboard({
         results.length > 0
           ? `Stopped ${results.length} idle service(s)`
           : "No idle services exceeded threshold",
+        undefined,
+        { persist: results.length > 0 },
       );
       await refreshInstances();
     } catch (err: unknown) {
@@ -352,31 +384,15 @@ export function ServicesDashboard({
                     </div>
                   </div>
 
-                  {/* Boot Toggle */}
-                  {!isEmbedded && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void runAction(
-                          inst.id,
-                          () =>
-                            updateInstance(inst.id, {
-                              auto_start: !inst.auto_start,
-                            }),
-                          `${inst.auto_start ? "Disabled" : "Enabled"} boot auto-start for ${inst.name}`,
-                        )
-                      }
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium cursor-pointer",
-                        inst.auto_start
-                          ? "border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]",
-                      )}
-                      title="Toggle OS Boot Auto-Start"
+                  {/* Status / Boot indicators */}
+                  {!isEmbedded && inst.auto_start && (
+                    <span
+                      title="Starts automatically on OS boot"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)]"
                     >
-                      <Power className="h-3 w-3" />
-                      {inst.auto_start ? "Auto-Start" : "Manual"}
-                    </button>
+                      <Power className="h-2.5 w-2.5" />
+                      Auto-Start
+                    </span>
                   )}
                 </div>
 
@@ -447,39 +463,6 @@ export function ServicesDashboard({
                             Start
                           </Button>
                         )}
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={isBusy || !isRunning}
-                          onClick={() =>
-                            void runAction(
-                              inst.id,
-                              () => restartInstance(inst.id),
-                              `Restarted ${inst.name}`,
-                            )
-                          }
-                        >
-                          <RotateCw className="h-3 w-3" />
-                          Restart
-                        </Button>
-                        {(isRunning || isStartingOrStopping) && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            title="Force Kill Process"
-                            onClick={() =>
-                              void runAction(
-                                inst.id,
-                                () => forceKillInstance(inst.id),
-                                `Force-killed ${inst.name}`,
-                              )
-                            }
-                          >
-                            <Skull className="h-3.5 w-3.5 text-[var(--status-error)]" />
-                          </Button>
-                        )}
                       </>
                     )}
 
@@ -494,96 +477,202 @@ export function ServicesDashboard({
                         Explore
                       </Button>
                     )}
-                  </div>
 
-                  <div className="flex items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      title="Copy Connection Snippet"
-                      onClick={() => setSnippetInstance(inst)}
-                    >
-                      <Code2 className="h-3.5 w-3.5" />
-                    </Button>
                     {!isEmbedded && (
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
-                        title="View Logs"
-                        onClick={() =>
-                          setActiveLogInstanceId(
-                            activeLogInstanceId === inst.id ? null : inst.id,
-                          )
-                        }
+                        size="sm"
+                        onClick={() => handleOpenLogs(inst)}
                       >
-                        <Terminal
-                          className={cn(
-                            "h-3.5 w-3.5",
-                            activeLogInstanceId === inst.id &&
-                              "text-[var(--accent-primary)]",
-                          )}
-                        />
+                        <Terminal className="h-3.5 w-3.5" />
+                        Logs
                       </Button>
                     )}
-                    {onBackupInstance && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        title="Backup Instance (.zip)"
-                        onClick={() => onBackupInstance(inst)}
-                      >
-                        <Archive className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                    {onRestoreInstance && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        title="Restore Instance Snapshot (.zip)"
-                        onClick={() => onRestoreInstance(inst)}
-                      >
-                        <ArchiveRestore className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    {supportsInstanceCompaction(inst.engine_type) && (() => {
+                      const isCompacting = backgroundTasks.some(
+                        (t) =>
+                          t.kind === "compact" &&
+                          t.resourceKey === `compact:${inst.id}`,
+                      );
+                      return (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={isCompacting}
+                          title="Compact database files to reclaim disk space"
+                          onClick={() => openCompactInstanceModal(inst.id)}
+                        >
+                          <HardDrive className="h-3.5 w-3.5" />
+                          {isCompacting ? "Compacting..." : "Compact"}
+                        </Button>
+                      );
+                    })()}
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      title="Edit / Rename Instance"
+                      title="Edit Instance"
                       onClick={() => openEditInstanceModal(inst)}
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      title="Delete Instance"
-                      onClick={() => {
-                        setDeleteDataFlag(false);
-                        setDeleteTarget(inst);
-                      }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-[var(--status-error)]" />
-                    </Button>
+
+                    <div className="relative" data-instance-menu>
+                      <Button
+                        type="button"
+                        variant={openMenuId === inst.id ? "secondary" : "ghost"}
+                        size="icon"
+                        title="More actions"
+                        aria-label={`More actions for ${inst.name}`}
+                        aria-expanded={openMenuId === inst.id}
+                        onClick={() =>
+                          setOpenMenuId((cur) => (cur === inst.id ? null : inst.id))
+                        }
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </Button>
+
+                      {openMenuId === inst.id && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 bottom-full z-30 mb-1.5 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 text-xs shadow-2xl"
+                        >
+                          {!isEmbedded && isRunning && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                void runAction(
+                                  inst.id,
+                                  () => restartInstance(inst.id),
+                                  `Restarted ${inst.name}`,
+                                );
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCw className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                              Restart Instance
+                            </button>
+                          )}
+
+                          {!isEmbedded && (isRunning || isStartingOrStopping) && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                void runAction(
+                                  inst.id,
+                                  () => forceKillInstance(inst.id),
+                                  `Force-killed ${inst.name}`,
+                                );
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--status-error)] hover:bg-[var(--status-error)]/10 cursor-pointer"
+                            >
+                              <Skull className="h-3.5 w-3.5" />
+                              Force Kill Process
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              setSnippetInstance(inst);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                          >
+                            <Code2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                            Connection Snippet
+                          </button>
+
+                          {onBackupInstance && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                onBackupInstance(inst);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                            >
+                              <Archive className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                              Backup (.zip)
+                            </button>
+                          )}
+
+                          {onRestoreInstance && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                onRestoreInstance(inst);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                            >
+                              <ArchiveRestore className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                              Restore Snapshot (.zip)
+                            </button>
+                          )}
+
+                          {!isEmbedded && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                void runAction(
+                                  inst.id,
+                                  () =>
+                                    updateInstance(inst.id, {
+                                      auto_start: !inst.auto_start,
+                                    }),
+                                  `${inst.auto_start ? "Disabled" : "Enabled"} boot auto-start for ${inst.name}`,
+                                  false,
+                                );
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                            >
+                              <Power className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                              {inst.auto_start
+                                ? "Disable Boot Auto-Start"
+                                : "Enable Boot Auto-Start"}
+                            </button>
+                          )}
+
+                          <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              setDeleteDataFlag(false);
+                              setDeleteTarget(inst);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--status-error)] hover:bg-[var(--status-error)]/10 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete Instance
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
             );
           })}
         </div>
-      )}
-
-      {/* Embedded Live Log Viewer */}
-      {activeLogInstanceId && (
-        <LogViewer
-          instanceId={activeLogInstanceId}
-          onClose={() => setActiveLogInstanceId(null)}
-        />
       )}
 
       {/* Confirm Delete Modal */}

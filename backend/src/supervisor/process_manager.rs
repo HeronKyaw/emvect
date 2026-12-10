@@ -919,6 +919,18 @@ impl ProcessManager {
         results
     }
 
+    pub async fn refresh_instance_disk_bytes(&self, instance_id: &str) {
+        let Ok(Some(inst)) = self.db.get_instance(instance_id) else {
+            return;
+        };
+        let bytes = dir_size_bytes(Path::new(&inst.data_dir));
+        let mut guard = self.runtimes.lock().await;
+        if let Some(rt) = guard.get_mut(instance_id) {
+            rt.disk_bytes = bytes;
+            rt.disk_sampled_at = Some(Instant::now());
+        }
+    }
+
     pub async fn get_all_instance_metrics(&self) -> Result<SystemMetricsSummary, String> {
         let instances = self.db.list_instances().map_err(|e| e.to_string())?;
         let mut guard = self.runtimes.lock().await;

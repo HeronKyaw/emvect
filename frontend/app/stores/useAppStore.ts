@@ -310,19 +310,31 @@ export const useAppStore = create<AppState>((set) => ({
     }
     set({ sidebarWidth: clamped });
   },
-  setActiveSection: (activeSection) => set({ activeSection }),
+  setActiveSection: (activeSection) =>
+    set((state) => ({
+      activeSection,
+      selectedStoreEngine:
+        activeSection === "store" ? null : state.selectedStoreEngine,
+    })),
   setSelectedStoreEngine: (selectedStoreEngine) => set({ selectedStoreEngine }),
   openStoreEngine: (engineType) =>
     set({ activeSection: "store", selectedStoreEngine: engineType }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSettingsOpen: (settingsOpen) =>
+    set((state) => ({
+      settingsOpen,
+      settingsTab: settingsOpen ? state.settingsTab : "general",
+    })),
   setSettingsTab: (settingsTab) => set({ settingsTab }),
   openSettings: (tab) =>
-    set((state) => ({
+    set({
       settingsOpen: true,
-      settingsTab: tab ?? state.settingsTab,
-    })),
+      settingsTab: tab ?? "general",
+    }),
   toggleSettings: () =>
-    set((state) => ({ settingsOpen: !state.settingsOpen })),
+    set((state) => ({
+      settingsOpen: !state.settingsOpen,
+      settingsTab: !state.settingsOpen ? "general" : state.settingsTab,
+    })),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   toggleCommandPalette: () =>
     set((state) => ({ commandPaletteOpen: !state.commandPaletteOpen })),

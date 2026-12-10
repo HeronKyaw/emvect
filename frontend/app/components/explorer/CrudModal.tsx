@@ -103,7 +103,9 @@ export function CreateCollectionModal({
         dimensions: Math.max(1, Math.round(dimensions || 1)),
         distance_metric: metric,
       });
-      toast.success(`Created collection "${name.trim()}"`);
+      toast.success(`Created collection "${name.trim()}"`, undefined, {
+        persist: true,
+      });
       onCreated(name.trim());
       onOpenChange(false);
     } catch (err: unknown) {
@@ -556,7 +558,7 @@ export function UpsertRecordModal({
           vector: vectorValidation.value,
         },
       ]);
-      toast.success(`Upserted record ${id.trim()}`);
+      toast.success(`Saved record ${id.trim()}`);
       onUpserted();
       onOpenChange(false);
     } catch (err: unknown) {
@@ -570,8 +572,8 @@ export function UpsertRecordModal({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={`Upsert Record · ${collection ?? ""}`}
-      description="Insert or update a vector point and JSON metadata."
+      title={`Add Record · ${collection ?? ""}`}
+      description="Insert or update a single vector record with text and JSON metadata."
       maxWidthClass="w-[540px]"
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">

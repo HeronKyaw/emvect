@@ -2,10 +2,12 @@ import * as React from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   ChevronDown,
   Code2,
   Database,
   Globe,
+  HardDrive,
   Layers,
   Loader2,
   Lock,
@@ -26,6 +28,7 @@ import {
 } from "@/components/explorer/CrudModal";
 import { ExplorerFloatingSwitcher } from "@/components/explorer/ExplorerFloatingSwitcher";
 import { ExplorerHome } from "@/components/explorer/ExplorerHome";
+import type { ImportExportMode } from "@/components/explorer/ImportExportModal";
 import { IndexManagerModal } from "@/components/explorer/IndexManagerModal";
 import { MetadataDrawer } from "@/components/explorer/MetadataDrawer";
 import { RecordTable } from "@/components/explorer/RecordTable";
@@ -45,7 +48,11 @@ import {
   getCollectionInfo,
   upsertRecords,
 } from "@/ipc/explorer";
-import { startInstance, stopInstance } from "@/ipc/instances";
+import {
+  startInstance,
+  stopInstance,
+  supportsInstanceCompaction,
+} from "@/ipc/instances";
 import { isEmbeddedEngine } from "@/lib/engineVersions";
 import { formatRamMb } from "@/lib/format";
 import { generateConnectionSnippets } from "@/lib/snippets";
@@ -95,26 +102,14 @@ function CollectionTabPane({
   tab,
   engineType,
   readOnly = false,
-  onCollectionDeleted,
-  onOpenImportExport,
-  onOpenMigrate,
+  onSchemaChange,
+  onLoadingChange,
 }: {
   tab: WorkspaceTab;
   engineType: string;
   readOnly?: boolean;
-  onCollectionDeleted: () => void;
-  onOpenImportExport?: (
-    connectionKey: string,
-    target: ConnectionTarget,
-    collection: string,
-    schema: CollectionSchema | null,
-    readOnly: boolean,
-  ) => void;
-  onOpenMigrate?: (
-    target: ConnectionTarget,
-    collection: string,
-    schema: CollectionSchema | null,
-  ) => void;
+  onSchemaChange?: (schema: CollectionSchema | null) => void;
+  onLoadingChange?: (loading: boolean) => void;
 }) {
   const updateTab = useTabsStore((s) => s.updateTab);
   const openSearchTab = useTabsStore((s) => s.openSearchTab);
@@ -124,16 +119,12 @@ function CollectionTabPane({
       : 0,
   );
 
-  const [schema, setSchema] = React.useState<CollectionSchema | null>(null);
   const [records, setRecords] = React.useState<VectorRecord[]>([]);
   const [nextCursor, setNextCursor] = React.useState<string | null>(null);
   const [totalCount, setTotalCount] = React.useState<number | null>(null);
   const [loading, setLoading] = React.useState(
     Boolean(tab.target && tab.collection),
   );
-  const [upsertOpen, setUpsertOpen] = React.useState(false);
-  const [confirmDeleteCol, setConfirmDeleteCol] = React.useState(false);
-  const [indexesOpen, setIndexesOpen] = React.useState(false);
   const [draftFilter, setDraftFilter] = React.useState<FilterSpec | null>(
     tab.filter,
   );
@@ -142,13 +133,10 @@ function CollectionTabPane({
     setDraftFilter(tab.filter);
   }, [tab.filter]);
 
-  const supportsIndexes =
-    engineType.toLowerCase() === "qdrant" ||
-    engineType.toLowerCase() === "pgvector";
-
   const loadData = React.useCallback(async () => {
     if (!tab.target || !tab.collection) return;
     setLoading(true);
+    onLoadingChange?.(true);
     try {
       const currentCursor =
         tab.cursorHistory[tab.cursorHistory.length - 1] ?? null;
@@ -162,7 +150,7 @@ function CollectionTabPane({
           filter: tab.filter,
         }),
       ]);
-      setSchema(info);
+      onSchemaChange?.(info);
       setRecords(page.records);
       setNextCursor(page.next_cursor);
       setTotalCount(page.total_count ?? info.vector_count);
@@ -173,6 +161,7 @@ function CollectionTabPane({
       );
     } finally {
       setLoading(false);
+      onLoadingChange?.(false);
     }
   }, [
     tab.target,
@@ -182,6 +171,8 @@ function CollectionTabPane({
     tab.limit,
     tab.includeVectors,
     tab.filter,
+    onSchemaChange,
+    onLoadingChange,
   ]);
 
   React.useEffect(() => {
@@ -250,36 +241,6 @@ function CollectionTabPane({
   return (
     <div className="flex w-full flex-col">
       <div className="flex min-w-0 flex-1 flex-col">
-        <CollectionHeader
-          schema={schema}
-          collectionName={tab.collection ?? ""}
-          loading={loading}
-          readOnly={readOnly}
-          onRefresh={() => void loadData()}
-          onUpsertRecord={() => setUpsertOpen(true)}
-          onOpenImportExport={
-            onOpenImportExport && tab.target && tab.collection
-              ? () =>
-                  onOpenImportExport(
-                    tab.connectionKey,
-                    tab.target!,
-                    tab.collection!,
-                    schema,
-                    readOnly,
-                  )
-              : undefined
-          }
-          onOpenMigrate={
-            onOpenMigrate && tab.target && tab.collection
-              ? () => onOpenMigrate(tab.target!, tab.collection!, schema)
-              : undefined
-          }
-          onOpenIndexes={
-            supportsIndexes ? () => setIndexesOpen(true) : undefined
-          }
-          onDeleteCollection={() => setConfirmDeleteCol(true)}
-        />
-
         <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2">
           <FilterBuilder
             value={draftFilter}
@@ -318,7 +279,9 @@ function CollectionTabPane({
             if (!tab.target || !tab.collection) return;
             void deleteRecords(tab.target, tab.collection, ids)
               .then(() => {
-                toast.info(`Deleted ${ids.length} record(s)`);
+                toast.info(`Deleted ${ids.length} record(s)`, undefined, {
+                  persist: true,
+                });
                 void loadData();
               })
               .catch((err: unknown) =>
@@ -377,69 +340,6 @@ function CollectionTabPane({
           }}
         />
       )}
-
-      <UpsertRecordModal
-        open={upsertOpen}
-        onOpenChange={setUpsertOpen}
-        target={tab.target ?? null}
-        collection={tab.collection ?? null}
-        expectedDimensions={schema?.dimensions}
-        onUpserted={() => void loadData()}
-      />
-
-      <IndexManagerModal
-        open={indexesOpen}
-        onOpenChange={setIndexesOpen}
-        target={tab.target ?? null}
-        collection={tab.collection ?? null}
-        engineType={engineType}
-        schema={schema}
-        readOnly={readOnly}
-        onChanged={() => void loadData()}
-      />
-
-      <Dialog
-        open={confirmDeleteCol}
-        onOpenChange={setConfirmDeleteCol}
-        title="Delete Collection"
-        description={`Permanently delete collection "${tab.collection ?? ""}" and all vectors inside it? Large collections may take a moment and will finish in the background.`}
-        maxWidthClass="w-[420px]"
-      >
-        <div className="flex justify-end gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setConfirmDeleteCol(false)}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            onClick={() => {
-              if (!tab.target || !tab.collection) return;
-              const target = tab.target;
-              const collection = tab.collection;
-              setConfirmDeleteCol(false);
-              void useTransferStore
-                .getState()
-                .deleteCollectionInBackground(
-                  tab.connectionKey,
-                  target,
-                  collection,
-                  tab.title,
-                )
-                .then((ok) => {
-                  if (ok) onCollectionDeleted();
-                });
-            }}
-          >
-            Delete Collection
-          </Button>
-        </div>
-      </Dialog>
     </div>
   );
 }
@@ -459,6 +359,7 @@ export function ExplorerWorkspace({
     collection: string,
     schema: CollectionSchema | null,
     readOnly: boolean,
+    mode?: ImportExportMode,
   ) => void;
   onOpenMigrate?: (
     target: ConnectionTarget,
@@ -474,6 +375,9 @@ export function ExplorerWorkspace({
   const instances = useRuntimeStore((s) => s.instances);
   const metrics = useRuntimeStore((s) => s.metrics);
   const refreshInstances = useRuntimeStore((s) => s.refreshInstances);
+  const openCompactInstanceModal = useRuntimeStore(
+    (s) => s.openCompactInstanceModal,
+  );
 
   const tabs = useTabsStore((s) => s.tabs);
   const activeTabId = useTabsStore((s) => s.activeTabId);
@@ -483,8 +387,7 @@ export function ExplorerWorkspace({
   const openSearchTab = useTabsStore((s) => s.openSearchTab);
   const openVisualizerTab = useTabsStore((s) => s.openVisualizerTab);
   const openLogsTab = useTabsStore((s) => s.openLogsTab);
-  const closeTab = useTabsStore((s) => s.closeTab);
-  const closeTabsForCollection = useTabsStore((s) => s.closeTabsForCollection);
+  const bumpCollectionRevision = useTabsStore((s) => s.bumpCollectionRevision);
   const refreshConnectionCollections = useTabsStore(
     (s) => s.refreshConnectionCollections,
   );
@@ -499,6 +402,16 @@ export function ExplorerWorkspace({
   const switcherOpen = switcherTab !== null;
   const [createColOpen, setCreateColOpen] = React.useState(false);
   const [deleteColName, setDeleteColName] = React.useState<string | null>(null);
+  const [upsertModalOpen, setUpsertModalOpen] = React.useState(false);
+  const [indexesModalOpen, setIndexesModalOpen] = React.useState(false);
+  const [activeCollectionSchema, setActiveCollectionSchema] =
+    React.useState<CollectionSchema | null>(null);
+  const [activeCollectionLoading, setActiveCollectionLoading] =
+    React.useState(false);
+  const [refreshingUi, setRefreshingUi] = React.useState<
+    "idle" | "spinning" | "done"
+  >("idle");
+  const refreshTimerRef = React.useRef<number | undefined>(undefined);
   const [connBusy, setConnBusy] = React.useState(false);
   const backgroundTasks = useTransferStore((s) => s.backgroundTasks);
   const deletingResourceKeys = React.useMemo(
@@ -524,7 +437,25 @@ export function ExplorerWorkspace({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (refreshTimerRef.current !== undefined) {
+        window.clearTimeout(refreshTimerRef.current);
+      }
     };
+  }, []);
+
+  const triggerRefreshFeedback = React.useCallback(() => {
+    if (refreshTimerRef.current !== undefined) {
+      window.clearTimeout(refreshTimerRef.current);
+    }
+    setRefreshingUi("spinning");
+    refreshTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current) return;
+      setRefreshingUi("done");
+      refreshTimerRef.current = window.setTimeout(() => {
+        if (!mountedRef.current) return;
+        setRefreshingUi("idle");
+      }, 1100);
+    }, 420);
   }, []);
 
   const resolvedConnection = React.useMemo(() => {
@@ -690,10 +621,14 @@ export function ExplorerWorkspace({
       if (resolvedConnection.status === "running") {
         await stopInstance(resolvedConnection.instanceId);
         clearConnectionCollections(resolvedConnection.key);
-        toast.info(`Stopping ${resolvedConnection.name}`);
+        toast.info(`Stopping ${resolvedConnection.name}`, undefined, {
+          persist: true,
+        });
       } else {
         await startInstance(resolvedConnection.instanceId);
-        toast.success(`Started ${resolvedConnection.name}`);
+        toast.success(`Started ${resolvedConnection.name}`, undefined, {
+          persist: true,
+        });
         await refreshInstances();
         if (!isLogsTab) {
           skipNextAutoRefreshKeyRef.current = resolvedConnection.key;
@@ -954,6 +889,22 @@ export function ExplorerWorkspace({
     };
   }, []);
 
+  const isCollectionModeTab = Boolean(
+    activeTab &&
+      activeTab.kind !== "logs" &&
+      activeTab.target &&
+      activeTab.collection,
+  );
+
+  const activeCollectionKey = isCollectionModeTab
+    ? `${activeTab!.connectionKey}:${activeTab!.collection}`
+    : null;
+
+  React.useEffect(() => {
+    setActiveCollectionSchema(null);
+    setActiveCollectionLoading(false);
+  }, [activeCollectionKey]);
+
   if (!resolvedConnection && !activeTab) {
     return (
       <ExplorerHome
@@ -1005,379 +956,286 @@ export function ExplorerWorkspace({
     );
   };
 
-  const isCollectionModeTab = Boolean(
-    activeTab &&
-      activeTab.kind !== "logs" &&
-      activeTab.target &&
-      activeTab.collection,
-  );
+  const activeSupportsIndexes =
+    activeTabEngineType.toLowerCase() === "qdrant" ||
+    activeTabEngineType.toLowerCase() === "pgvector";
+
+  const handleRefreshActiveCollection = () => {
+    if (!activeTab?.collection) return;
+    triggerRefreshFeedback();
+    bumpCollectionRevision(activeTab.connectionKey, activeTab.collection);
+  };
 
   return (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {resolvedConnection && (
-          <div className="mx-auto max-w-6xl space-y-4 px-6 pt-6 pb-4">
-            {/* Interactive Breadcrumb Switcher Row */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-2 h-7 px-2"
-                onClick={handleBackToConnections}
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                Connections
-              </Button>
-              <span className="text-[var(--border-strong)]">/</span>
-
-              {/* Connection Segment (click to switch connection) */}
-              <button
-                ref={connSwitcherBtnRef}
-                type="button"
-                onClick={() =>
-                  setSwitcherTab((prev) =>
-                    prev === "connections" ? null : "connections",
-                  )
-                }
-                aria-expanded={switcherTab === "connections"}
-                title="Switch connection"
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer",
-                  switcherTab === "connections" && "explorer-switcher-trigger",
-                  switcherTab === "connections"
-                    ? "border-[var(--accent-primary)]/50 bg-[var(--bg-elevated)] text-[var(--accent-primary)]"
-                    : activeTab
-                      ? "border-transparent bg-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
-                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
-                )}
-              >
-                {resolvedConnection.kind === "remote" ? (
-                  <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--accent-secondary)]" />
-                ) : (
-                  <Database className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
-                )}
-                <span className="max-w-[200px] truncate">
-                  {resolvedConnection.name}
+        {/* PAGE 3: Dedicated Instance Logs Page */}
+        {activeTab?.kind === "logs" &&
+        activeTab.instanceId &&
+        resolvedConnection ? (
+          <div className="mx-auto max-w-[1440px] space-y-4 px-6 pt-6 pb-8">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2 h-7 px-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  onClick={() => setActiveTabId(null)}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span className="max-w-[200px] truncate">
+                    {resolvedConnection.name}
+                  </span>
+                </Button>
+                <span className="text-xs text-[var(--border-strong)]">/</span>
+                <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)]">
+                  <Terminal className="h-3.5 w-3.5 text-[var(--status-starting)]" />
+                  <span>Logs</span>
                 </span>
-                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-              </button>
+                <InstanceStatusBadge
+                  kind={resolvedConnection.kind}
+                  status={resolvedConnection.status}
+                />
+              </div>
 
-              {activeTab && (
-                <>
-                  <span className="text-[var(--border-strong)]">/</span>
-                  {activeTab.kind === "logs" ? (
-                    <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)]">
-                      <Terminal className="h-3 w-3 text-[var(--status-starting)]" />
-                      <span>Logs</span>
-                    </span>
-                  ) : (
-                    <button
-                      ref={colSwitcherBtnRef}
-                      type="button"
-                      onClick={() =>
-                        setSwitcherTab((prev) =>
-                          prev === "collections" ? null : "collections",
-                        )
-                      }
-                      aria-expanded={switcherTab === "collections"}
-                      title="Switch collection"
-                      className={cn(
-                        "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer",
-                        switcherTab === "collections" &&
-                          "explorer-switcher-trigger",
-                        switcherTab === "collections"
-                          ? "border-[var(--accent-primary)]/50 bg-[var(--bg-elevated)] text-[var(--accent-primary)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
-                      )}
-                    >
-                      <Layers className="h-3 w-3 shrink-0 text-[var(--accent-primary)]" />
-                      <span className="max-w-[220px] truncate font-mono">
-                        {activeTab.collection}
-                      </span>
-                      <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-                    </button>
-                  )}
-                </>
-              )}
+              <div className="flex items-center gap-1.5">
+                {renderRunToggleButton()}
+              </div>
             </div>
 
-            <PageHeader
-              icon={
-                resolvedConnection.kind === "remote" ? (
-                  <Globe className="h-4 w-4 shrink-0 text-[var(--accent-secondary)]" />
-                ) : (
-                  <Database className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
-                )
-              }
-              title={resolvedConnection.name}
-              badges={
-                <>
-                  <InstanceStatusBadge
-                    kind={resolvedConnection.kind}
-                    status={resolvedConnection.status}
-                  />
-                  {resolvedConnection.readOnly && (
-                    <Badge variant="warning" className="h-5 text-[10px]">
-                      <Lock className="h-2.5 w-2.5" />
-                      Read-Only
-                    </Badge>
-                  )}
-                  {resolvedConnection.ready && hasCachedCollections && (
-                    <span className="inline-flex h-5 items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] leading-none text-[var(--text-secondary)]">
-                      {collections.length}
-                    </span>
-                  )}
-                </>
-              }
-              description={
-                <span className="inline-flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-[11px] uppercase text-[var(--accent-secondary)]">
-                    {resolvedConnection.engineType}
-                    {resolvedConnection.engineVersion
-                      ? ` v${resolvedConnection.engineVersion}`
-                      : ""}
-                  </span>
-                  {resolvedConnection.endpoint ? (
-                    <>
-                      <span className="text-[var(--text-muted)]">·</span>
-                      <span className="font-mono text-[11px]">
-                        {resolvedConnection.endpoint}
-                      </span>
-                    </>
-                  ) : resolvedConnection.isEmbedded ? (
-                    <>
-                      <span className="text-[var(--text-muted)]">·</span>
-                      <span className="font-mono text-[11px]">Embedded</span>
-                    </>
-                  ) : null}
-                  {resolvedConnection.status === "running" &&
-                    resolvedConnection.ramBytes != null && (
-                      <>
-                        <span className="text-[var(--text-muted)]">·</span>
-                        <span className="font-mono text-[11px] text-[var(--accent-primary)]">
-                          RAM {formatRamMb(resolvedConnection.ramBytes)}
-                        </span>
-                        {resolvedConnection.cpuPercent != null && (
-                          <span className="font-mono text-[11px]">
-                            CPU {resolvedConnection.cpuPercent.toFixed(1)}%
-                          </span>
-                        )}
-                      </>
-                    )}
-                  {resolvedConnection.description && (
-                    <>
-                      <span className="text-[var(--text-muted)]">·</span>
-                      <span>{resolvedConnection.description}</span>
-                    </>
-                  )}
-                </span>
-              }
-              actions={
-                <>
-                  {resolvedConnection.kind === "local" &&
-                    !resolvedConnection.isEmbedded &&
-                    resolvedConnection.instanceId && (
-                      <>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            openLogsTab(
-                              resolvedConnection.instanceId!,
-                              resolvedConnection.name,
-                            )
-                          }
-                        >
-                          <Terminal className="h-3.5 w-3.5" />
-                          Logs
-                        </Button>
-                        {renderRunToggleButton()}
-                      </>
-                    )}
-
-                  {resolvedConnection.ready && (
-                    <>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        title="Copy connection snippet"
-                        onClick={() => setSnippetModalOpen(true)}
-                      >
-                        <Code2 className="h-3.5 w-3.5" />
-                        Code
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        title="Refresh Collections"
-                        onClick={() =>
-                          void refreshConnectionCollections(
-                            resolvedConnection.key,
-                            resolvedConnection.target,
-                          )
-                        }
-                      >
-                        <RefreshCw
-                          className={cn(
-                            "h-3.5 w-3.5",
-                            loadingCols && "animate-spin",
-                          )}
-                        />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={resolvedConnection.readOnly}
-                        title={
-                          resolvedConnection.readOnly
-                            ? "Disabled in Read-Only mode"
-                            : "New Collection"
-                        }
-                        onClick={() => setCreateColOpen(true)}
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        New Collection
-                      </Button>
-                    </>
-                  )}
-                </>
-              }
-            />
-          </div>
-        )}
-
-      {activeTab ? (
-        <div className="mx-auto max-w-6xl px-6 pb-8 pt-1">
-          {activeTab.kind === "logs" && activeTab.instanceId ? (
-            <div className="flex h-[calc(100vh-260px)] min-h-[480px] flex-col overflow-hidden">
+            <div className="flex h-[calc(100vh-165px)] min-h-[480px] flex-col overflow-hidden">
               <LogViewer instanceId={activeTab.instanceId} fullHeight />
             </div>
-          ) : (
+          </div>
+        ) : isCollectionModeTab && activeTab && resolvedConnection ? (
+          /* PAGE 2: Dedicated Collection Workspace Page */
+          <div className="mx-auto max-w-[1440px] space-y-4 px-6 pt-6 pb-8">
+            <CollectionHeader
+              connectionName={resolvedConnection.name}
+              collectionName={activeTab.collection!}
+              schema={activeCollectionSchema}
+              loading={activeCollectionLoading}
+              readOnly={activeTabReadOnly}
+              colSwitcherBtnRef={colSwitcherBtnRef}
+              switcherOpen={switcherTab === "collections"}
+              onBackToDatabase={() => setActiveTabId(null)}
+              onToggleCollectionSwitcher={() =>
+                setSwitcherTab((prev) =>
+                  prev === "collections" ? null : "collections",
+                )
+              }
+              onAddRecord={() => setUpsertModalOpen(true)}
+              onIngestDocuments={
+                onOpenImportExport && activeTab.target && activeTab.collection
+                  ? () =>
+                      onOpenImportExport(
+                        activeTab.connectionKey,
+                        activeTab.target!,
+                        activeTab.collection!,
+                        activeCollectionSchema,
+                        activeTabReadOnly,
+                        "documents",
+                      )
+                  : undefined
+              }
+              onImportFile={
+                onOpenImportExport && activeTab.target && activeTab.collection
+                  ? () =>
+                      onOpenImportExport(
+                        activeTab.connectionKey,
+                        activeTab.target!,
+                        activeTab.collection!,
+                        activeCollectionSchema,
+                        activeTabReadOnly,
+                        "import",
+                      )
+                  : undefined
+              }
+              onExport={
+                onOpenImportExport && activeTab.target && activeTab.collection
+                  ? () =>
+                      onOpenImportExport(
+                        activeTab.connectionKey,
+                        activeTab.target!,
+                        activeTab.collection!,
+                        activeCollectionSchema,
+                        activeTabReadOnly,
+                        "export",
+                      )
+                  : undefined
+              }
+              onOpenMigrate={
+                onOpenMigrate && activeTab.target && activeTab.collection
+                  ? () =>
+                      onOpenMigrate(
+                        activeTab.target!,
+                        activeTab.collection!,
+                        activeCollectionSchema,
+                      )
+                  : undefined
+              }
+              onOpenIndexes={
+                activeSupportsIndexes
+                  ? () => setIndexesModalOpen(true)
+                  : undefined
+              }
+              onOpenCode={() => setSnippetModalOpen(true)}
+              onOpenLogs={
+                resolvedConnection.kind === "local" &&
+                !resolvedConnection.isEmbedded &&
+                resolvedConnection.instanceId
+                  ? () =>
+                      openLogsTab(
+                        resolvedConnection.instanceId!,
+                        resolvedConnection.name,
+                      )
+                  : undefined
+              }
+              onDeleteCollection={() =>
+                setDeleteColName(activeTab.collection ?? null)
+              }
+            />
+
             <div className="flex flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-              {/* Integrated Collection-Scoped Mode Switcher */}
-              {isCollectionModeTab && activeTab.target && activeTab.collection && (
-                <div
-                  role="tablist"
-                  aria-label="Collection Views"
-                  className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4"
-                >
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab.kind === "collection"}
-                      onClick={() =>
-                        openCollectionTab(
-                          activeTab.connectionKey,
-                          activeTab.target!,
-                          activeTab.collection!,
-                          resolvedConnection?.name ?? activeTab.collection!,
-                        )
-                      }
-                      className={cn(
-                        "relative inline-flex h-10 items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer",
-                        activeTab.kind === "collection"
-                          ? "text-[var(--text-primary)]"
-                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
-                      )}
-                    >
-                      <Database
-                        className={cn(
-                          "h-3.5 w-3.5",
-                          activeTab.kind === "collection"
-                            ? "text-[var(--accent-primary)]"
-                            : "text-[var(--text-muted)]",
-                        )}
-                      />
-                      <span>Records</span>
-                      {activeTab.kind === "collection" && (
-                        <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-t bg-[var(--accent-primary)]" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab.kind === "search"}
-                      onClick={() =>
-                        openSearchTab(
-                          activeTab.connectionKey,
-                          activeTab.target!,
-                          activeTab.collection!,
-                          resolvedConnection?.name ?? activeTab.collection!,
-                        )
-                      }
-                      className={cn(
-                        "relative inline-flex h-10 items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer",
-                        activeTab.kind === "search"
-                          ? "text-[var(--text-primary)]"
-                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
-                      )}
-                    >
-                      <Search
-                        className={cn(
-                          "h-3.5 w-3.5",
-                          activeTab.kind === "search"
-                            ? "text-[var(--accent-ai)]"
-                            : "text-[var(--text-muted)]",
-                        )}
-                      />
-                      <span>Search</span>
-                      {activeTab.kind === "search" && (
-                        <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-t bg-[var(--accent-ai)]" />
-                      )}
-                    </button>
-
-                    {renderVisualizerButton && (
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab.kind === "visualizer"}
-                        onClick={() =>
-                          openVisualizerTab(
-                            activeTab.connectionKey,
-                            activeTab.target!,
-                            activeTab.collection!,
-                            resolvedConnection?.name ?? activeTab.collection!,
-                          )
-                        }
-                        className={cn(
-                          "relative inline-flex h-10 items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer",
-                          activeTab.kind === "visualizer"
-                            ? "text-[var(--text-primary)]"
-                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
-                        )}
-                      >
-                        <ScatterChart
-                          className={cn(
-                            "h-3.5 w-3.5",
-                            activeTab.kind === "visualizer"
-                              ? "text-[var(--accent-secondary)]"
-                              : "text-[var(--text-muted)]",
-                          )}
-                        />
-                        <span>2D/3D</span>
-                        {activeTab.kind === "visualizer" && (
-                          <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-t bg-[var(--accent-secondary)]" />
-                        )}
-                      </button>
+              {/* Integrated Collection Mode Switcher + Single Context Refresh */}
+              <div
+                role="tablist"
+                aria-label="Collection Views"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4"
+              >
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab.kind === "collection"}
+                    onClick={() =>
+                      openCollectionTab(
+                        activeTab.connectionKey,
+                        activeTab.target!,
+                        activeTab.collection!,
+                        resolvedConnection.name,
+                      )
+                    }
+                    className={cn(
+                      "relative inline-flex h-10 items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer",
+                      activeTab.kind === "collection"
+                        ? "text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
                     )}
-                  </div>
+                  >
+                    <Database
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        activeTab.kind === "collection"
+                          ? "text-[var(--accent-primary)]"
+                          : "text-[var(--text-muted)]",
+                      )}
+                    />
+                    <span>Records</span>
+                    {activeTab.kind === "collection" && (
+                      <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-t bg-[var(--accent-primary)]" />
+                    )}
+                  </button>
 
                   <button
                     type="button"
-                    onClick={() => setActiveTabId(null)}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+                    role="tab"
+                    aria-selected={activeTab.kind === "search"}
+                    onClick={() =>
+                      openSearchTab(
+                        activeTab.connectionKey,
+                        activeTab.target!,
+                        activeTab.collection!,
+                        resolvedConnection.name,
+                      )
+                    }
+                    className={cn(
+                      "relative inline-flex h-10 items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer",
+                      activeTab.kind === "search"
+                        ? "text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+                    )}
                   >
-                    <ArrowLeft className="h-3 w-3" />
-                    All Collections
+                    <Search
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        activeTab.kind === "search"
+                          ? "text-[var(--accent-ai)]"
+                          : "text-[var(--text-muted)]",
+                      )}
+                    />
+                    <span>Search</span>
+                    {activeTab.kind === "search" && (
+                      <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-t bg-[var(--accent-ai)]" />
+                    )}
                   </button>
+
+                  {renderVisualizerButton && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab.kind === "visualizer"}
+                      onClick={() =>
+                        openVisualizerTab(
+                          activeTab.connectionKey,
+                          activeTab.target!,
+                          activeTab.collection!,
+                          resolvedConnection.name,
+                        )
+                      }
+                      className={cn(
+                        "relative inline-flex h-10 items-center gap-1.5 px-3 text-xs font-medium transition-colors cursor-pointer",
+                        activeTab.kind === "visualizer"
+                          ? "text-[var(--text-primary)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+                      )}
+                    >
+                      <ScatterChart
+                        className={cn(
+                          "h-3.5 w-3.5",
+                          activeTab.kind === "visualizer"
+                            ? "text-[var(--accent-secondary)]"
+                            : "text-[var(--text-muted)]",
+                        )}
+                      />
+                      <span>2D/3D</span>
+                      {activeTab.kind === "visualizer" && (
+                        <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-t bg-[var(--accent-secondary)]" />
+                      )}
+                    </button>
+                  )}
                 </div>
-              )}
+
+                {activeTab.kind === "collection" && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-[11px]"
+                    title="Refresh records"
+                    onClick={handleRefreshActiveCollection}
+                  >
+                    {refreshingUi === "done" && !activeCollectionLoading ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[var(--status-running)]" />
+                        <span className="text-[var(--status-running)]">
+                          Updated
+                        </span>
+                      </>
+                    ) : (
+                      <RefreshCw
+                        className={cn(
+                          "h-3.5 w-3.5",
+                          (activeCollectionLoading ||
+                            refreshingUi === "spinning") &&
+                            "animate-spin text-[var(--accent-primary)]",
+                        )}
+                      />
+                    )}
+                  </Button>
+                )}
+              </div>
 
               {activeTab.kind === "collection" ? (
                 <CollectionTabPane
@@ -1385,25 +1243,8 @@ export function ExplorerWorkspace({
                   tab={activeTab}
                   engineType={activeTabEngineType}
                   readOnly={activeTabReadOnly}
-                  onOpenImportExport={onOpenImportExport}
-                  onOpenMigrate={onOpenMigrate}
-                  onCollectionDeleted={() => {
-                    const deletedTarget = activeTab.target;
-                    const deletedConnKey = activeTab.connectionKey;
-                    const deletedCollection = activeTab.collection;
-                    if (deletedCollection) {
-                      closeTabsForCollection(deletedConnKey, deletedCollection);
-                    } else {
-                      closeTab(activeTab.id);
-                    }
-                    setActiveTabId(null);
-                    if (deletedTarget) {
-                      void refreshConnectionCollections(
-                        deletedConnKey,
-                        deletedTarget,
-                      );
-                    }
-                  }}
+                  onSchemaChange={setActiveCollectionSchema}
+                  onLoadingChange={setActiveCollectionLoading}
                 />
               ) : activeTab.kind === "search" ? (
                 <SearchPlayground
@@ -1414,15 +1255,241 @@ export function ExplorerWorkspace({
                   onExportSearchResults={onExportSearchResults}
                 />
               ) : activeTab.kind === "visualizer" && renderVisualizerTab ? (
-                <div className="flex h-[calc(100vh-280px)] min-h-[540px] flex-col overflow-hidden">
+                <div className="flex h-[calc(100vh-205px)] min-h-[540px] flex-col overflow-hidden">
                   {renderVisualizerTab(activeTab)}
                 </div>
               ) : null}
             </div>
-          )}
-        </div>
-      ) : resolvedConnection ? (
-        <div className="mx-auto max-w-6xl space-y-5 px-6 pb-8 pt-1">
+          </div>
+        ) : resolvedConnection ? (
+          /* PAGE 1: Database Overview Page */
+          <div className="mx-auto max-w-[1440px] space-y-4 px-6 pt-6 pb-8">
+              {/* Interactive Breadcrumb Switcher Row */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2 h-7 px-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  onClick={handleBackToConnections}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Connections
+                </Button>
+                <span className="text-xs text-[var(--border-strong)]">/</span>
+
+                {/* Connection Segment (click to switch connection) */}
+                <button
+                  ref={connSwitcherBtnRef}
+                  type="button"
+                  onClick={() =>
+                    setSwitcherTab((prev) =>
+                      prev === "connections" ? null : "connections",
+                    )
+                  }
+                  aria-expanded={switcherTab === "connections"}
+                  title="Switch connection"
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer",
+                    switcherTab === "connections" &&
+                      "explorer-switcher-trigger",
+                    switcherTab === "connections"
+                      ? "border-[var(--accent-primary)]/50 bg-[var(--bg-elevated)] text-[var(--accent-primary)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
+                  )}
+                >
+                  {resolvedConnection.kind === "remote" ? (
+                    <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--accent-secondary)]" />
+                  ) : (
+                    <Database className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                  )}
+                  <span className="max-w-[200px] truncate">
+                    {resolvedConnection.name}
+                  </span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                </button>
+              </div>
+
+              <PageHeader
+                icon={
+                  resolvedConnection.kind === "remote" ? (
+                    <Globe className="h-4 w-4 shrink-0 text-[var(--accent-secondary)]" />
+                  ) : (
+                    <Database className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+                  )
+                }
+                title={resolvedConnection.name}
+                badges={
+                  <>
+                    <InstanceStatusBadge
+                      kind={resolvedConnection.kind}
+                      status={resolvedConnection.status}
+                    />
+                    {resolvedConnection.readOnly && (
+                      <Badge variant="warning" className="h-5 text-[10px]">
+                        <Lock className="h-2.5 w-2.5" />
+                        Read-Only
+                      </Badge>
+                    )}
+                    {resolvedConnection.ready && hasCachedCollections && (
+                      <span className="inline-flex h-5 items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] leading-none text-[var(--text-secondary)]">
+                        {collections.length}
+                      </span>
+                    )}
+                  </>
+                }
+                description={
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-[11px] uppercase text-[var(--accent-secondary)]">
+                      {resolvedConnection.engineType}
+                      {resolvedConnection.engineVersion
+                        ? ` v${resolvedConnection.engineVersion}`
+                        : ""}
+                    </span>
+                    {resolvedConnection.endpoint ? (
+                      <>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <span className="font-mono text-[11px]">
+                          {resolvedConnection.endpoint}
+                        </span>
+                      </>
+                    ) : resolvedConnection.isEmbedded ? (
+                      <>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <span className="font-mono text-[11px]">Embedded</span>
+                      </>
+                    ) : null}
+                    {resolvedConnection.status === "running" &&
+                      resolvedConnection.ramBytes != null && (
+                        <>
+                          <span className="text-[var(--text-muted)]">·</span>
+                          <span className="font-mono text-[11px] text-[var(--accent-primary)]">
+                            RAM {formatRamMb(resolvedConnection.ramBytes)}
+                          </span>
+                          {resolvedConnection.cpuPercent != null && (
+                            <span className="font-mono text-[11px]">
+                              CPU {resolvedConnection.cpuPercent.toFixed(1)}%
+                            </span>
+                          )}
+                        </>
+                      )}
+                    {resolvedConnection.description && (
+                      <>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <span>{resolvedConnection.description}</span>
+                      </>
+                    )}
+                  </span>
+                }
+                actions={
+                  <>
+                    {resolvedConnection.kind === "local" &&
+                      !resolvedConnection.isEmbedded &&
+                      resolvedConnection.instanceId && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              openLogsTab(
+                                resolvedConnection.instanceId!,
+                                resolvedConnection.name,
+                              )
+                            }
+                          >
+                            <Terminal className="h-3.5 w-3.5" />
+                            Logs
+                          </Button>
+                          {renderRunToggleButton()}
+                        </>
+                      )}
+
+                    {resolvedConnection.kind === "local" &&
+                      resolvedConnection.instanceId &&
+                      supportsInstanceCompaction(
+                        resolvedConnection.engineType,
+                      ) && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          title="Compact storage to reclaim disk space"
+                          onClick={() =>
+                            openCompactInstanceModal(
+                              resolvedConnection.instanceId!,
+                            )
+                          }
+                        >
+                          <HardDrive className="h-3.5 w-3.5" />
+                          Compact
+                        </Button>
+                      )}
+
+                    {resolvedConnection.ready && (
+                      <>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          title="Copy connection snippet"
+                          onClick={() => setSnippetModalOpen(true)}
+                        >
+                          <Code2 className="h-3.5 w-3.5" />
+                          Code
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 gap-1 px-2 text-[11px]"
+                          title="Refresh Collections"
+                          onClick={() => {
+                            triggerRefreshFeedback();
+                            void refreshConnectionCollections(
+                              resolvedConnection.key,
+                              resolvedConnection.target,
+                            );
+                          }}
+                        >
+                          {refreshingUi === "done" && !loadingCols ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-[var(--status-running)]" />
+                              <span className="text-[var(--status-running)]">
+                                Updated
+                              </span>
+                            </>
+                          ) : (
+                            <RefreshCw
+                              className={cn(
+                                "h-3.5 w-3.5",
+                                (loadingCols || refreshingUi === "spinning") &&
+                                  "animate-spin text-[var(--accent-primary)]",
+                              )}
+                            />
+                          )}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={resolvedConnection.readOnly}
+                          title={
+                            resolvedConnection.readOnly
+                              ? "Disabled in Read-Only mode"
+                              : "New Collection"
+                          }
+                          onClick={() => setCreateColOpen(true)}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          New Collection
+                        </Button>
+                      </>
+                    )}
+                  </>
+                }
+              />
+
+            <div className="space-y-5">
             {!resolvedConnection.ready ? (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-12 text-center">
                 <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--status-stopped)]">
@@ -1710,9 +1777,30 @@ export function ExplorerWorkspace({
                 )}
               </>
             )}
-        </div>
-      ) : null}
+            </div>
+          </div>
+        ) : null}
       </div>
+
+      <UpsertRecordModal
+        open={upsertModalOpen}
+        onOpenChange={setUpsertModalOpen}
+        target={activeTab?.target ?? null}
+        collection={activeTab?.collection ?? null}
+        expectedDimensions={activeCollectionSchema?.dimensions}
+        onUpserted={handleRefreshActiveCollection}
+      />
+
+      <IndexManagerModal
+        open={indexesModalOpen}
+        onOpenChange={setIndexesModalOpen}
+        target={activeTab?.target ?? null}
+        collection={activeTab?.collection ?? null}
+        engineType={activeTabEngineType}
+        schema={activeCollectionSchema}
+        readOnly={activeTabReadOnly}
+        onChanged={handleRefreshActiveCollection}
+      />
 
       <ExplorerFloatingSwitcher
         open={switcherOpen}

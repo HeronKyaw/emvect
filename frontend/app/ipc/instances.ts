@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/ipc/system";
 import type {
   BatchActionResult,
+  CompactInstanceResult,
   CreateInstancePayload,
   InstanceMetrics,
   InstanceRecord,
@@ -154,4 +155,18 @@ export async function restoreInstance(
   srcZip: string,
 ): Promise<RestoreResult> {
   return invoke<RestoreResult>("restore_instance", { id, srcZip });
+}
+
+export function supportsInstanceCompaction(engineType?: string | null): boolean {
+  return (
+    engineType === "chroma" ||
+    engineType === "sqlite_vec" ||
+    engineType === "sqlite-vec"
+  );
+}
+
+export async function compactInstance(
+  id: string,
+): Promise<CompactInstanceResult> {
+  return invoke<CompactInstanceResult>("compact_instance", { id });
 }

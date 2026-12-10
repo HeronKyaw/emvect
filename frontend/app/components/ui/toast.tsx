@@ -8,11 +8,25 @@ import { useNotificationStore } from "@/stores/useNotificationStore";
 
 export type ToastKind = "success" | "error" | "info";
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface ToastOptions {
+  /** Persist into the Notification Center bell drawer (always true for errors). */
+  persist?: boolean;
+  /** Optional inline action button rendered in the toast. */
+  action?: ToastAction;
+}
+
 export interface ToastMessage {
   id: string;
   kind: ToastKind;
   title: string;
   description?: string;
+  persist?: boolean;
+  action?: ToastAction;
 }
 
 const DEFAULT_TOAST_MS = 5000;
@@ -28,12 +42,15 @@ export const useToastStore = create<ToastState>((set) => ({
   toasts: [],
   push: (toast) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    useNotificationStore.getState().add({
-      id,
-      kind: toast.kind,
-      title: toast.title,
-      description: toast.description,
-    });
+    const shouldPersist = toast.persist ?? toast.kind === "error";
+    if (shouldPersist) {
+      useNotificationStore.getState().add({
+        id,
+        kind: toast.kind,
+        title: toast.title,
+        description: toast.description,
+      });
+    }
     if (toast.kind === "error") {
       debugLog.error("toast", toast.title, toast.description);
     }
@@ -44,16 +61,30 @@ export const useToastStore = create<ToastState>((set) => ({
 }));
 
 export const toast = {
-  success: (title: string, description?: string) =>
-    useToastStore.getState().push({ kind: "success", title, description }),
-  error: (title: string, description?: string) =>
+  success: (title: string, description?: string, options?: ToastOptions) =>
+    useToastStore.getState().push({
+      kind: "success",
+      title,
+      description,
+      persist: options?.persist,
+      action: options?.action,
+    }),
+  error: (title: string, description?: string, options?: ToastOptions) =>
     useToastStore.getState().push({
       kind: "error",
       title,
       description: description ? formatUserError(description) : undefined,
+      persist: options?.persist ?? true,
+      action: options?.action,
     }),
-  info: (title: string, description?: string) =>
-    useToastStore.getState().push({ kind: "info", title, description }),
+  info: (title: string, description?: string, options?: ToastOptions) =>
+    useToastStore.getState().push({
+      kind: "info",
+      title,
+      description,
+      persist: options?.persist,
+      action: options?.action,
+    }),
 };
 
 function ToastCard({
@@ -65,7 +96,8 @@ function ToastCard({
 }) {
   const [paused, setPaused] = React.useState(false);
   const openCenter = useNotificationStore((s) => s.openCenter);
-  const duration = item.kind === "error" ? ERROR_TOAST_MS : DEFAULT_TOAST_MS;
+  const duration =
+    item.kind === "error" || item.action ? ERROR_TOAST_MS : DEFAULT_TOAST_MS;
 
   React.useEffect(() => {
     if (paused) return;
@@ -74,9 +106,10 @@ function ToastCard({
   }, [item.id, duration, paused, onDismiss]);
 
   const showViewFull =
-    item.kind === "error" ||
-    (item.description ? item.description.length > 90 : false) ||
-    item.title.length > 70;
+    (item.persist ?? item.kind === "error") &&
+    (item.kind === "error" ||
+      (item.description ? item.description.length > 90 : false) ||
+      item.title.length > 70);
 
   return (
     <div
@@ -107,18 +140,34 @@ function ToastCard({
             {item.description}
           </div>
         )}
-        {showViewFull && (
-          <button
-            type="button"
-            onClick={() => {
-              onDismiss(item.id);
-              openCenter(item.id);
-            }}
-            className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
-          >
-            <ExternalLink className="h-3 w-3" />
-            View full message
-          </button>
+        {(item.action || showViewFull) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-3">
+            {item.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDismiss(item.id);
+                  item.action?.onClick();
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/15 px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)] transition-colors hover:bg-[var(--accent-primary)]/25 cursor-pointer"
+              >
+                {item.action.label}
+              </button>
+            )}
+            {showViewFull && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDismiss(item.id);
+                  openCenter(item.id);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
+              >
+                <ExternalLink className="h-3 w-3" />
+                View full message
+              </button>
+            )}
+          </div>
         )}
       </div>
       <button

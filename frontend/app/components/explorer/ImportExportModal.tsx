@@ -39,6 +39,8 @@ import { useTabsStore } from "@/stores/useTabsStore";
 import { useTransferStore } from "@/stores/useTransferStore";
 import type { ConnectionTarget, VectorRecord } from "@/types/explorer";
 
+export type ImportExportMode = "import" | "export" | "documents";
+
 export function ImportExportModal({
   open,
   onOpenChange,
@@ -47,6 +49,8 @@ export function ImportExportModal({
   collection,
   searchRecords,
   readOnly = false,
+  initialMode,
+  lockMode = false,
   onImported,
 }: {
   open: boolean;
@@ -56,6 +60,8 @@ export function ImportExportModal({
   collection: string | null;
   searchRecords?: VectorRecord[] | null;
   readOnly?: boolean;
+  initialMode?: ImportExportMode;
+  lockMode?: boolean;
   onImported?: (
     connectionKey: string | null,
     target: ConnectionTarget | null,
@@ -67,8 +73,8 @@ export function ImportExportModal({
   const startJob = useTransferStore((s) => s.startJob);
   const clearJob = useTransferStore((s) => s.clearJob);
 
-  const [mode, setMode] = React.useState<"import" | "export" | "documents">(
-    searchRecords || readOnly ? "export" : "import",
+  const [mode, setMode] = React.useState<ImportExportMode>(
+    searchRecords || readOnly ? "export" : (initialMode ?? "import"),
   );
   const [format, setFormat] = React.useState<TransferFormat>("jsonl");
   const [filePath, setFilePath] = React.useState("");
@@ -133,12 +139,14 @@ export function ImportExportModal({
       setMode(job.kind);
       return;
     }
-    setMode(searchRecords || readOnly ? "export" : "import");
+    setMode(
+      searchRecords || readOnly ? "export" : (initialMode ?? "import"),
+    );
     setFilePath("");
     setDocPaths([]);
     setChunkPreview(null);
     setDocProfileId(embeddingProfiles[0]?.id ?? "");
-  }, [open, searchRecords, readOnly, embeddingProfiles]);
+  }, [open, searchRecords, readOnly, initialMode, embeddingProfiles]);
 
   React.useEffect(() => {
     if (open && !docProfileId && embeddingProfiles.length > 0) {
@@ -460,20 +468,37 @@ export function ImportExportModal({
     }
   };
 
+  const targetColLabel = collection ?? activeJob?.collection ?? "";
+  const dialogTitle = searchRecords
+    ? "Export Search Results"
+    : lockMode
+      ? mode === "documents"
+        ? `Ingest Documents · ${targetColLabel}`
+        : mode === "export"
+          ? `Export Records · ${targetColLabel}`
+          : `Import Records · ${targetColLabel}`
+      : `Import / Export · ${targetColLabel}`;
+
+  const dialogDescription = searchRecords
+    ? "Save the current search hits to a JSONL or CSV file."
+    : lockMode
+      ? mode === "documents"
+        ? "Chunk and embed Markdown or plain-text files and folders directly into this collection."
+        : mode === "export"
+          ? "Export records from this collection as a JSONL or CSV snapshot."
+          : "Batch import vector records from a JSONL or CSV file into this collection."
+      : "Batch import JSONL/CSV records, chunk & embed Markdown/Text documents, or export snapshots.";
+
   return (
     <Dialog
       open={open}
       onOpenChange={handleDialogOpenChange}
-      title={
-        searchRecords
-          ? "Export Search Results"
-          : `Import / Export · ${collection ?? activeJob?.collection ?? ""}`
-      }
-      description="Batch import JSONL/CSV records, chunk & embed Markdown/Text documents, or export snapshots."
+      title={dialogTitle}
+      description={dialogDescription}
       maxWidthClass={mode === "documents" ? "w-[min(92vw,680px)]" : "w-[540px]"}
     >
       <form onSubmit={(e) => void handleExecute(e)} className="space-y-4">
-        {!searchRecords && (
+        {!searchRecords && !lockMode && (
           <div className="inline-flex flex-wrap rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-0.5 text-xs">
             <button
               type="button"

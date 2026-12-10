@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Database,
   FolderPlus,
+  HardDrive,
   Inbox,
   Loader2,
   Lock,
@@ -35,6 +36,7 @@ import {
   startInstance,
   stopGroupInstances,
   stopInstance,
+  supportsInstanceCompaction,
 } from "@/ipc/instances";
 import { isEmbeddedEngine } from "@/lib/engineVersions";
 import { formatBytes, formatRamMb } from "@/lib/format";
@@ -71,6 +73,9 @@ function LocalConnectionCard({
   const openEditInstanceModal = useRuntimeStore(
     (s) => s.openEditInstanceModal,
   );
+  const openCompactInstanceModal = useRuntimeStore(
+    (s) => s.openCompactInstanceModal,
+  );
   const setSelectedConnectionKey = useRuntimeStore(
     (s) => s.setSelectedConnectionKey,
   );
@@ -101,10 +106,10 @@ function LocalConnectionCard({
       if (isRunning) {
         await stopInstance(instance.id);
         clearConnectionCollections(key);
-        toast.info(`Stopping ${instance.name}`);
+        toast.info(`Stopped ${instance.name}`, undefined, { persist: true });
       } else {
         await startInstance(instance.id);
-        toast.success(`Started ${instance.name}`);
+        toast.success(`Started ${instance.name}`, undefined, { persist: true });
       }
     } catch (err: unknown) {
       toast.error(
@@ -250,6 +255,20 @@ function LocalConnectionCard({
               }}
             >
               <Terminal className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          {supportsInstanceCompaction(instance.engine_type) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              title="Compact Storage"
+              onClick={(e) => {
+                e.stopPropagation();
+                openCompactInstanceModal(instance.id);
+              }}
+            >
+              <HardDrive className="h-3.5 w-3.5" />
             </Button>
           )}
           <Button

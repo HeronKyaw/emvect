@@ -7,6 +7,9 @@ use crate::supervisor::backup::{
     backup_instance as raw_backup_instance, restore_instance as raw_restore_instance, BackupResult,
     RestoreResult,
 };
+use crate::supervisor::compact::{
+    compact_instance as raw_compact_instance, CompactInstanceResult,
+};
 use crate::supervisor::logs::LogEntry;
 use crate::supervisor::metrics::{InstanceMetrics, SystemMetricsSummary};
 use crate::supervisor::process_manager::{
@@ -250,4 +253,12 @@ pub async fn restore_instance(
     src_zip: String,
 ) -> Result<RestoreResult, String> {
     raw_restore_instance(&state.db, &state.process_manager, &id, Path::new(&src_zip)).await
+}
+
+#[tauri::command]
+pub async fn compact_instance(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<CompactInstanceResult, String> {
+    raw_compact_instance(&state.db, &state.process_manager, &id).await
 }

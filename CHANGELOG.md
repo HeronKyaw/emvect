@@ -3,6 +3,20 @@
 All notable changes to Emvect (formerly EmbedBay) are documented in this file.
 Release notes for each tagged build are automatically extracted from the matching version section below and included in both the GitHub Release and the in-app updater feed (`latest.json`).
 
+## v0.2.3
+
+### What's New
+- **Background Storage Compaction (Chroma & SQLite-vec):** Added a `compact_instance` backend command and **Compact Storage** UI workflow that safely stops running databases, runs SQLite `WAL` checkpoint + `VACUUM` (and prunes orphaned Chroma UUID HNSW segment folders), restarts automatically, and refreshes disk usage in the background. Deleting a collection on Chroma or SQLite-vec now also prompts with a one-click **Compact Storage** action.
+- **Redesigned Database, Collection & Logs Pages:** Split the Explorer into distinct Database Overview, Collection Workspace, and full-height Instance Logs pages with unified container alignment, consistent breadcrumb typography, and zero duplicate Refresh icons.
+- **Unified `+ Add Data ▾` & `Export` Workflow:** Replaced `Upsert Record` and `Import / Export` with a clear **`+ Add Data ▾`** dropdown (*Add Single Record*, *Ingest Documents*, *Import File*), a standalone **`Export`** button, and a **`⋯` Collection actions** menu.
+- **Icon-Only Collapsed Sidebar:** Toggling the sidebar (`Ctrl+B` / titlebar button) now collapses it into a sleek 52px icon-only rail with hover tooltips and live status indicator dots instead of hiding navigation completely.
+
+### UI & UX Improvements
+- **Local Runtimes Redesign:** Clicking **Logs** in Local Runtimes now opens the shared Explorer Logs page instead of rendering logs below the cards, and runtime card footers are streamlined with a labeled `⋯` actions menu.
+- **Compact Search & Consistent Collection Views:** Unified the `Records`, `Search`, and `2D/3D` toolbars, kept **Compare A/B** promoted in Search, compacted the Search query/parameter/filter layout into 3 clean rows, renamed `Vectors` to **Return Embeddings**, and slimmed empty `FilterBuilder` bars.
+- **Cleaner Notifications & Auto-Read:** Opening the Notifications bell automatically marks all notifications as read, and only errors plus important lifecycle/data events are persisted in the bell (keeping copy/filter feedback toast-only).
+- **Navigation & Refresh Feedback:** Settings always opens on **General** by default, switching to Engine Store resets to the catalog list, and clicking Refresh now animates smoothly and flashes a brief `✓ Updated` confirmation.
+
 ## v0.2.2
 
 ### What's New
