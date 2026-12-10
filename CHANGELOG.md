@@ -6,10 +6,15 @@ Release notes for each tagged build are automatically extracted from the matchin
 ## v0.2.2
 
 ### What's New
+- **Persistent & Cancellable Migrations:** Active collection migrations now persist across page switches in global state, display live progress (processed/total, percentage, and ETA) in the **Migrations** page, **Activity Rail** badge, and **Background Activity** popover, and support clean **Stop** cancellation per batch/embedding chunk.
+- **Unlimited Collection Migrations:** Removed the hidden 50,000-record default cap so large collections (270k+ vectors) migrate completely by default, with an optional **Max Records** override (blank = All), raised batch size support up to 1,000, and added cursor-end/stalled guards.
+- **Non-Blocking Background Collection Deletion:** Deleting large collections now runs in the background with a spinning `Deleting...` state on the collection card, an info toast, and elapsed-time tracking in **Background Activity** instead of blocking the modal.
 - **2D/3D Embedding Visualizer Guide:** Added a concise explanation bar, a collapsible **"What is this for?"** guide (covering use cases, PCA vs. UMAP, and interactive tips), and tooltips on projection/dimension controls.
 - **Bidirectional Filter Mode Carry-Over:** Switching between **Visual Mode** and **Raw JSON** in `FilterBuilder` now translates conditions into the active engine's native JSON format (Chroma/Pinecone, Qdrant, Elasticsearch/OpenSearch, and flat key-value engines) and parses standard Raw JSON back to Visual Mode — preserving your previous draft instead of wiping filters if custom JSON cannot be mapped.
 
 ### Bug Fixes & Performance
+- **Low-RAM 2D/3D Embedding Visualizer:** Replaced the ~4.5 MB `plotly.js-dist-min` WebGL bundle with a lazy-loaded, zero-dependency HTML5 `<canvas>` 2D/3D scientific scatter renderer featuring adaptive 3D back-face grid walls, real numeric axis ticks, hover spike drop-lines, and a compact zoom/reset modebar—eliminating the 300–450 MB visualizer RAM spike. Optimized Rust PCA/UMAP projection to use in-place `f32` matrices and drop raw vectors early (~4× lower backend peak RAM).
+- **Migrations & Top-Bar UI Fixes:** Fixed the **Re-Embedding** dropdown text overflow on the Migrations page with a balanced 2×2 grid layout, and stabilized the top-bar Notifications bell icon color so it no longer flips colors based on incoming notification type.
 - **Skip `list_collections` on Logs & Session Caching:** Opening **Logs** for a running local database no longer triggers `list_collections` in the background (preventing lazy-loaded engines like Chroma from loading gigabytes of collection segments into RAM just to view logs). Navigating back to previously explored local connections now reuses the in-memory session cache until you click **Refresh** or stop the instance, and duplicate collection fetches from Local Runtimes were eliminated.
 - **Explicit Apply for Record Filters:** Typing in record metadata filter fields now updates a local draft and only queries the database when you click **Apply** (or press **Enter**), instead of firing a query on every keystroke.
 
