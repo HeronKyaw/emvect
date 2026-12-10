@@ -1,6 +1,8 @@
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -81,6 +83,7 @@ pub struct MigrationResult {
     pub skipped: usize,
     pub failed: usize,
     pub errors: Vec<String>,
+    pub cancelled: bool,
 }
 
 fn emit_transfer_progress(sink: Option<&dyn EventSink>, evt: TransferProgressEvent) {
@@ -504,6 +507,22 @@ pub async fn migrate_collection_impl(
     sink: Option<&dyn EventSink>,
     req: MigrateCollectionRequest,
 ) -> Result<MigrationResult, String> {
+    migrate_collection_with_cancel(db, pm, sink, req, None).await
+}
+
+pub async fn migrate_collection_with_cancel(
+    db: &Database,
+    pm: &ProcessManager,
+    sink: Option<&dyn EventSink>,
+    req: MigrateCollectionRequest,
+    cancel_flag: Option<Arc<AtomicBool>>,
+) -> Result<MigrationResult, String> {
+    let is_cancelled = || {
+        cancel_flag
+            .as_ref()
+            .map(|flag| flag.load(Ordering::SeqCst))
+            .unwrap_or(false)
+    };
     assert_writable(db, &req.dest_target)?;
 
     let dest_col = req.dest_collection.trim().to_string();
@@ -546,14 +565,16 @@ pub async fn migrate_collection_impl(
     let mut dest_exists = dest_adapter.get_collection_info(&dest_col).await.is_ok();
     let estimated_total = source_info.as_ref().map(|i| i.vector_count as usize).unwrap_or(0);
 
-    let batch_size = req.batch_size.unwrap_or(100).clamp(10, 500);
-    let max_records = req.max_records.unwrap_or(50_000).clamp(1, 500_000);
-    let total_budget = if estimated_total > 0 {
-        estimated_total.min(max_records)
-    } else {
-        max_records
+    let batch_size = req.batch_size.unwrap_or(100).clamp(10, 1000);
+    // `None` or `Some(0)` means unlimited — migrate the entire collection (e.g. 270k+ records).
+    let max_records = req.max_records.filter(|&n| n > 0);
+    let total_budget = match (estimated_total, max_records) {
+        (e, Some(m)) if e > 0 => e.min(m),
+        (_, Some(m)) => m,
+        (e, None) => e,
     };
 
+    const MAX_STORED_ERRORS: usize = 500;
     let mut migrated = 0usize;
     let mut skipped = 0usize;
     let mut failed = 0usize;
@@ -561,9 +582,15 @@ pub async fn migrate_collection_impl(
     let mut processed = 0usize;
     let mut cursor: Option<String> = None;
     let mut offset = 0usize;
+    let mut cancelled = false;
 
-    while processed < max_records {
-        let fetch_limit = (max_records - processed).min(batch_size);
+    while max_records.map_or(true, |max| processed < max) {
+        if is_cancelled() {
+            cancelled = true;
+            break;
+        }
+        let fetch_limit = max_records.map_or(batch_size, |max| (max - processed).min(batch_size));
+        let prev_cursor = cursor.clone();
         let page = source_adapter
             .browse_records(
                 &source_col,
@@ -602,6 +629,10 @@ pub async fn migrate_collection_impl(
             }
 
             for chunk_start in (0..valid_records.len()).step_by(32) {
+                if is_cancelled() {
+                    cancelled = true;
+                    break;
+                }
                 let chunk_end = (chunk_start + 32).min(valid_records.len());
                 let slice_texts = &texts[chunk_start..chunk_end];
                 match embeddings::embed_texts(profile, api_key.as_deref(), slice_texts).await {
@@ -635,7 +666,7 @@ pub async fn migrate_collection_impl(
             }
         }
 
-        if !records_to_upsert.is_empty() {
+        if !cancelled && !records_to_upsert.is_empty() {
             if !dest_exists && req.create_dest_if_missing {
                 let dims = req
                     .dest_dimensions
@@ -677,38 +708,62 @@ pub async fn migrate_collection_impl(
                 dest_exists = true;
             }
 
+            let batch_len = records_to_upsert.len();
             match dest_adapter
-                .upsert_records(&dest_col, records_to_upsert.clone())
+                .upsert_records(&dest_col, records_to_upsert)
                 .await
             {
                 Ok(n) => migrated += n,
                 Err(err) => {
-                    failed += records_to_upsert.len();
-                    errors.push(err.to_string());
+                    failed += batch_len;
+                    if errors.len() < MAX_STORED_ERRORS {
+                        errors.push(err.to_string());
+                    }
                 }
             }
         }
 
+        let reported_processed = if total_budget > 0 {
+            processed.min(total_budget)
+        } else {
+            processed
+        };
         emit_transfer_progress(
             sink,
             TransferProgressEvent {
                 kind: "migrate".to_string(),
-                processed: processed.min(total_budget),
+                processed: reported_processed,
                 total: total_budget,
-                message: format!(
-                    "Migrated {} record(s){}...",
-                    migrated,
-                    if reembed.is_some() { " (re-embedded)" } else { "" }
-                ),
+                message: if cancelled {
+                    format!("Stopped after migrating {} record(s).", migrated)
+                } else {
+                    format!(
+                        "Migrated {} record(s){}...",
+                        migrated,
+                        if reembed.is_some() { " (re-embedded)" } else { "" }
+                    )
+                },
             },
         );
 
-        if cursor.is_none() && fetched < fetch_limit {
+        if cancelled {
+            break;
+        }
+
+        let cursor_ended = prev_cursor.is_some() && cursor.is_none();
+        let cursor_stalled = cursor.is_some() && cursor == prev_cursor;
+        if cursor_ended || cursor_stalled || (cursor.is_none() && fetched < fetch_limit) {
             break;
         }
     }
 
-    if !dest_exists && req.create_dest_if_missing && migrated == 0 && skipped == 0 && failed == 0 {
+    if !cancelled
+        && !dest_exists
+        && req.create_dest_if_missing
+        && migrated == 0
+        && skipped == 0
+        && failed == 0
+    {
         let dims = req
             .dest_dimensions
             .filter(|&d| d > 0)
@@ -747,7 +802,19 @@ pub async fn migrate_collection_impl(
         skipped,
         failed,
         errors,
+        cancelled,
     })
+}
+
+#[tauri::command]
+pub fn cancel_migration(state: State<'_, AppState>) {
+    state.migrate_cancel.store(true, Ordering::SeqCst);
+    state.debug_logs.record(
+        "info",
+        "transfer",
+        "Collection migration cancellation requested by user",
+        None,
+    );
 }
 
 #[tauri::command]
@@ -755,11 +822,13 @@ pub async fn migrate_collection(
     state: State<'_, AppState>,
     request: MigrateCollectionRequest,
 ) -> Result<MigrationResult, String> {
-    migrate_collection_impl(
+    state.migrate_cancel.store(false, Ordering::SeqCst);
+    migrate_collection_with_cancel(
         &state.db,
         &state.process_manager,
         Some(state.event_sink.as_ref()),
         request,
+        Some(Arc::clone(&state.migrate_cancel)),
     )
     .await
 }

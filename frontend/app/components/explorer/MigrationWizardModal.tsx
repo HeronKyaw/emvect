@@ -1,5 +1,4 @@
 import * as React from "react";
-import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   ArrowRight,
@@ -8,6 +7,7 @@ import {
   ChevronUp,
   Loader2,
   Repeat2,
+  Square,
 } from "lucide-react";
 import { FilterBuilder } from "@/components/search/FilterBuilder";
 import { Badge } from "@/components/ui/badge";
@@ -15,12 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { listCollections } from "@/ipc/explorer";
-import { isTauriRuntime } from "@/ipc/system";
-import {
-  migrateCollection,
-  type MigrationResult,
-  type TransferProgressEvent,
-} from "@/ipc/transfer";
+import type { MigrationResult } from "@/ipc/transfer";
 import { isEmbeddedEngine } from "@/lib/engineVersions";
 import { formatUserError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
@@ -37,6 +32,7 @@ import type {
 interface DestConnectionOption {
   key: string;
   label: string;
+  engineType: string;
   readOnly: boolean;
   target: ConnectionTarget;
 }
@@ -76,6 +72,7 @@ export function MigrationWizardModal({
       out.push({
         key: `local:${inst.id}`,
         label: `${inst.name} (${inst.engine_type.toUpperCase()})`,
+        engineType: inst.engine_type,
         readOnly: false,
         target: { kind: "local_instance", instance_id: inst.id },
       });
@@ -84,6 +81,7 @@ export function MigrationWizardModal({
       out.push({
         key: `remote:${conn.id}`,
         label: `${conn.name} (${conn.engine_type.toUpperCase()}${conn.read_only ? " · Read-Only" : ""})`,
+        engineType: conn.engine_type,
         readOnly: Boolean(conn.read_only),
         target: { kind: "remote_connection", connection_id: conn.id },
       });
@@ -93,8 +91,8 @@ export function MigrationWizardModal({
 
   const [step, setStep] = React.useState<1 | 2 | 3>(1);
   const [filter, setFilter] = React.useState<FilterSpec | null>(null);
-  const [maxRecords, setMaxRecords] = React.useState(50000);
-  const [batchSize, setBatchSize] = React.useState(100);
+  const [maxRecords, setMaxRecords] = React.useState("");
+  const [batchSize, setBatchSize] = React.useState(128);
 
   const [destKey, setDestKey] = React.useState("");
   const [destCollections, setDestCollections] = React.useState<
@@ -107,12 +105,15 @@ export function MigrationWizardModal({
   const [reembedProfileId, setReembedProfileId] = React.useState("");
   const [reembedTextField, setReembedTextField] = React.useState("");
 
+  const activeMigration = useTransferStore((s) => s.activeMigration);
+  const runMigration = useTransferStore((s) => s.runMigration);
+  const stopMigration = useTransferStore((s) => s.stopMigration);
   const [running, setRunning] = React.useState(false);
-  const [progress, setProgress] =
-    React.useState<TransferProgressEvent | null>(null);
   const [result, setResult] = React.useState<MigrationResult | null>(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [showErrors, setShowErrors] = React.useState(false);
+
+  const progress = activeMigration?.progress ?? null;
 
   const wasOpenRef = React.useRef(false);
   const destOptionsRef = React.useRef(destOptions);
@@ -124,8 +125,8 @@ export function MigrationWizardModal({
     if (!justOpened) return;
     setStep(1);
     setFilter(null);
-    setMaxRecords(50000);
-    setBatchSize(100);
+    setMaxRecords("");
+    setBatchSize(128);
     const firstWritable = destOptionsRef.current.find((d) => !d.readOnly);
     setDestKey(firstWritable?.key ?? "");
     setDestCollection(sourceCollection ? `${sourceCollection}_migrated` : "");
@@ -137,7 +138,6 @@ export function MigrationWizardModal({
     setReembedProfileId("");
     setReembedTextField("");
     setRunning(false);
-    setProgress(null);
     setResult(null);
     setErrorMsg(null);
     setShowErrors(false);
@@ -157,22 +157,35 @@ export function MigrationWizardModal({
       .catch(() => setDestCollections([]));
   }, [open, destKey, collectionsByConnection]);
 
-  React.useEffect(() => {
-    if (!open || !isTauriRuntime()) return;
-    let unlisten: (() => void) | undefined;
-    void listen<TransferProgressEvent>("transfer-progress", (e) => {
-      if (e.payload.kind === "migrate") {
-        setProgress(e.payload);
-      }
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    return () => {
-      unlisten?.();
-    };
-  }, [open]);
-
   const selectedDest = destOptions.find((d) => d.key === destKey) ?? null;
+
+  const resolveSourceInfo = () => {
+    if (!sourceTarget) return { label: "Source", engineType: "qdrant" };
+    if (sourceTarget.kind === "local_instance") {
+      const inst = instances.find((i) => i.id === sourceTarget.instance_id);
+      return {
+        label: inst
+          ? `${inst.name} (${inst.engine_type.toUpperCase()})`
+          : "Local Instance",
+        engineType: inst?.engine_type ?? "qdrant",
+      };
+    }
+    if (sourceTarget.kind === "remote_connection") {
+      const conn = remoteConnections.find(
+        (c) => c.id === sourceTarget.connection_id,
+      );
+      return {
+        label: conn
+          ? `${conn.name} (${conn.engine_type.toUpperCase()})`
+          : "Remote Connection",
+        engineType: conn?.engine_type ?? "qdrant",
+      };
+    }
+    return {
+      label: sourceTarget.engine_type.toUpperCase(),
+      engineType: sourceTarget.engine_type,
+    };
+  };
 
   const handleStartMigration = async () => {
     if (!sourceTarget || !sourceCollection || !selectedDest || selectedDest.readOnly) {
@@ -185,49 +198,53 @@ export function MigrationWizardModal({
 
     setStep(3);
     setRunning(true);
-    setProgress(null);
     setResult(null);
     setErrorMsg(null);
-
-    const taskId = useTransferStore.getState().startBackgroundTask({
-      kind: "migration",
-      title: `Migrating ${sourceCollection} → ${destCollection.trim()}`,
-      detail: `Destination: ${selectedDest.label}`,
-    });
 
     try {
       const dimsParsed = destDimensions.trim()
         ? Number(destDimensions.trim())
         : null;
-      const res = await migrateCollection({
-        source_target: sourceTarget,
-        source_collection: sourceCollection,
-        dest_target: selectedDest.target,
-        dest_collection: destCollection.trim(),
-        create_dest_if_missing: createIfMissing,
-        dest_dimensions:
-          dimsParsed && Number.isInteger(dimsParsed) && dimsParsed > 0
-            ? dimsParsed
-            : null,
-        dest_distance_metric: destMetric,
-        filter,
-        reembed_profile_id: reembedProfileId || null,
-        reembed_text_field: reembedTextField.trim() || null,
-        batch_size: batchSize,
-        max_records: maxRecords,
-      });
-      setResult(res);
-      toast.success(
-        `Migrated ${res.migrated} record(s)`,
-        res.failed > 0 ? `${res.failed} failed` : undefined,
+      const maxParsed = maxRecords.trim() ? Number(maxRecords.trim()) : null;
+      const srcInfo = resolveSourceInfo();
+      const res = await runMigration(
+        {
+          sourceLabel: srcInfo.label,
+          sourceEngine: srcInfo.engineType,
+          sourceCollection,
+          destKey: selectedDest.key,
+          destTarget: selectedDest.target,
+          destLabel: selectedDest.label,
+          destEngine: selectedDest.engineType,
+          destCollection: destCollection.trim(),
+        },
+        {
+          source_target: sourceTarget,
+          source_collection: sourceCollection,
+          dest_target: selectedDest.target,
+          dest_collection: destCollection.trim(),
+          create_dest_if_missing: createIfMissing,
+          dest_dimensions:
+            dimsParsed && Number.isInteger(dimsParsed) && dimsParsed > 0
+              ? dimsParsed
+              : null,
+          dest_distance_metric: destMetric,
+          filter,
+          reembed_profile_id: reembedProfileId || null,
+          reembed_text_field: reembedTextField.trim() || null,
+          batch_size: Math.max(10, Math.min(1000, batchSize || 128)),
+          max_records:
+            maxParsed && Number.isFinite(maxParsed) && maxParsed > 0
+              ? Math.floor(maxParsed)
+              : null,
+        },
       );
+      setResult(res);
       onMigrated?.(selectedDest.key, selectedDest.target);
     } catch (err: unknown) {
       const msg = formatUserError(err);
       setErrorMsg(msg);
-      toast.error("Migration failed", msg);
     } finally {
-      useTransferStore.getState().finishBackgroundTask(taskId);
       setRunning(false);
     }
   };
@@ -240,9 +257,7 @@ export function MigrationWizardModal({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!running) onOpenChange(next);
-      }}
+      onOpenChange={onOpenChange}
       icon={<Repeat2 className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />}
       title={`Migrate Collection · ${sourceCollection ?? ""}`}
       description="Copy records across instances or engines, with optional filtering and batch re-embedding."
@@ -304,25 +319,25 @@ export function MigrationWizardModal({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                  Max Records
+                  Max Records (blank = All)
                 </label>
                 <input
                   type="number"
                   min={1}
-                  max={500000}
                   value={maxRecords}
-                  onChange={(e) => setMaxRecords(Number(e.target.value))}
+                  placeholder="All records"
+                  onChange={(e) => setMaxRecords(e.target.value)}
                   className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)]"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                  Batch Size (10–500)
+                  Batch Size (10–1000)
                 </label>
                 <input
                   type="number"
                   min={10}
-                  max={500}
+                  max={1000}
                   value={batchSize}
                   onChange={(e) => setBatchSize(Number(e.target.value))}
                   className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)]"
@@ -578,13 +593,26 @@ export function MigrationWizardModal({
             )}
 
             <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
+              {running && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={activeMigration?.cancelling}
+                  onClick={() => void stopMigration()}
+                  className="border-[var(--status-error)]/40 text-[var(--status-error)] hover:bg-[var(--status-error)]/10"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  {activeMigration?.cancelling ? "Stopping..." : "Stop"}
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
-                disabled={running}
+                variant={running ? "outline" : "default"}
                 onClick={() => onOpenChange(false)}
               >
-                Done
+                {running ? "Run in Background" : "Done"}
               </Button>
             </div>
           </div>

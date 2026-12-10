@@ -21,8 +21,11 @@ import { UnusedEngineCleanupBanner } from "@/components/settings/StorageAndUpdat
 import { ViewErrorBoundary } from "@/components/ui/error-boundary";
 import { ToastViewport, toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { EmbeddingScatterPlot } from "@/components/visualizer/EmbeddingScatterPlot";
 import { backupInstance, restoreInstance } from "@/ipc/instances";
+
+const EmbeddingScatterPlot = React.lazy(
+  () => import("@/components/visualizer/EmbeddingScatterPlot"),
+);
 import {
   consumePendingOpenAbout,
   getAppStatus,
@@ -379,7 +382,15 @@ export function App() {
                           name="Embedding Visualizer"
                           resetKey={tab.id}
                         >
-                          <EmbeddingScatterPlot key={tab.id} tab={tab} />
+                          <React.Suspense
+                            fallback={
+                              <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
+                                Loading visualizer...
+                              </div>
+                            }
+                          >
+                            <EmbeddingScatterPlot key={tab.id} tab={tab} />
+                          </React.Suspense>
                         </ViewErrorBoundary>
                       )}
                       onOpenImportExport={(

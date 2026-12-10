@@ -55,6 +55,7 @@ export function ActivityCenterButton({
 }) {
   const openStoreEngine = useAppStore((s) => s.openStoreEngine);
   const openSettings = useAppStore((s) => s.openSettings);
+  const setActiveSection = useAppStore((s) => s.setActiveSection);
 
   const catalog = useRuntimeStore((s) => s.catalog);
   const activeInstalls = useRuntimeStore((s) => s.activeInstalls);
@@ -65,6 +66,8 @@ export function ActivityCenterButton({
   const cancelInstall = useRuntimeStore((s) => s.cancelInstall);
 
   const activeTransferJob = useTransferStore((s) => s.activeJob);
+  const activeMigration = useTransferStore((s) => s.activeMigration);
+  const stopMigration = useTransferStore((s) => s.stopMigration);
   const backgroundTasks = useTransferStore((s) => s.backgroundTasks);
   const notificationItems = useNotificationStore((s) => s.items);
   const notificationsOpen = useNotificationStore((s) => s.drawerOpen);
@@ -90,10 +93,6 @@ export function ActivityCenterButton({
 
   const unreadNotifications = React.useMemo(
     () => notificationItems.filter((n) => !n.read).length,
-    [notificationItems],
-  );
-  const hasErrorNotification = React.useMemo(
-    () => notificationItems.some((n) => !n.read && n.kind === "error"),
     [notificationItems],
   );
   const filteredNotifications = React.useMemo(
@@ -159,7 +158,8 @@ export function ActivityCenterButton({
     uninstallingList.length +
     (showGenericCleanup ? 1 : 0) +
     backgroundTasks.length +
-    (activeTransferJob ? 1 : 0);
+    (activeTransferJob ? 1 : 0) +
+    (activeMigration ? 1 : 0);
 
   const hasDownloads = downloadsCount > 0;
   const hasActivities = activitiesCount > 0;
@@ -324,23 +324,12 @@ export function ActivityCenterButton({
           "relative inline-flex h-6 w-7 items-center justify-center rounded-md border transition-colors cursor-pointer",
           openPanel === "notifications"
             ? "border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-            : unreadNotifications > 0
-              ? hasErrorNotification
-                ? "border-[var(--status-error)]/40 bg-[var(--status-error)]/10 text-[var(--status-error)] hover:bg-[var(--status-error)]/20"
-                : "border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/20"
-              : "border-transparent bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]",
+            : "border-transparent bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]",
         )}
       >
         <Bell className="h-3.5 w-3.5" />
         {unreadNotifications > 0 && (
-          <span
-            className={cn(
-              "absolute -top-1 -right-1 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-bold leading-none tabular-nums",
-              hasErrorNotification
-                ? "bg-[var(--status-error)] text-white"
-                : "bg-[var(--accent-primary)] text-slate-950",
-            )}
-          >
+          <span className="absolute -top-1 -right-1 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[var(--accent-primary)] px-1 font-mono text-[9px] font-bold leading-none tabular-nums text-slate-950">
             {unreadNotifications > 99 ? "99+" : unreadNotifications}
           </span>
         )}
@@ -601,6 +590,107 @@ export function ActivityCenterButton({
             </div>
           ) : (
             <div className="max-h-72 space-y-2.5 overflow-y-auto">
+              {/* Active Collection Migration */}
+              {activeMigration && (
+                <div className="space-y-1.5 rounded-lg border border-[var(--accent-primary)]/35 bg-[var(--bg-surface)] p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent-primary)]" />
+                      <span className="truncate">
+                        Migrating {activeMigration.sourceCollection} →{" "}
+                        {activeMigration.destCollection}
+                      </span>
+                    </span>
+                    {activeMigration.progress &&
+                      activeMigration.progress.total > 0 && (
+                        <span className="shrink-0 font-mono text-[10px] text-[var(--accent-primary)]">
+                          {activeMigration.progress.processed.toLocaleString()}/
+                          {activeMigration.progress.total.toLocaleString()} (
+                          {Math.min(
+                            100,
+                            Math.round(
+                              (activeMigration.progress.processed /
+                                activeMigration.progress.total) *
+                                100,
+                            ),
+                          )}
+                          %)
+                          {(() => {
+                            const eta = formatEta(
+                              estimateEtaSeconds(
+                                activeMigration.progress.processed,
+                                activeMigration.progress.total,
+                                activeMigration.startedAt,
+                                0,
+                                nowMs,
+                              ),
+                            );
+                            return eta ? ` · ${eta}` : "";
+                          })()}
+                        </span>
+                      )}
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-canvas)]">
+                    <div
+                      className={cn(
+                        "h-full rounded-full bg-[var(--accent-primary)] transition-all duration-150",
+                        (!activeMigration.progress ||
+                          activeMigration.progress.total <= 0) &&
+                          "w-1/3 animate-pulse",
+                      )}
+                      style={
+                        activeMigration.progress &&
+                        activeMigration.progress.total > 0
+                          ? {
+                              width: `${Math.min(
+                                100,
+                                Math.max(
+                                  4,
+                                  (activeMigration.progress.processed /
+                                    activeMigration.progress.total) *
+                                    100,
+                                ),
+                              )}%`,
+                            }
+                          : undefined
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[10px] text-[var(--text-muted)]">
+                      {activeMigration.progress?.message ||
+                        `Destination: ${activeMigration.destLabel}`}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={activeMigration.cancelling}
+                        className="h-6 px-2 text-[10px] text-[var(--status-error)]"
+                        onClick={() => void stopMigration()}
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        {activeMigration.cancelling ? "Stopping..." : "Stop"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 shrink-0 px-2 text-[10px]"
+                        onClick={() => {
+                          setOpenPanel(null);
+                          setActiveSection("migrations");
+                        }}
+                      >
+                        <ExternalLink className="h-2.5 w-2.5" />
+                        Open
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Active Transfer / Document Ingestion */}
               {activeTransferJob && (
                 <div className="space-y-1.5 rounded-lg border border-[var(--accent-ai)]/35 bg-[var(--bg-surface)] p-2.5">

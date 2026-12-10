@@ -7,6 +7,7 @@ import {
   Database,
   Globe,
   Layers,
+  Loader2,
   Lock,
   Play,
   Plus,
@@ -40,7 +41,6 @@ import { InstanceStatusBadge } from "@/components/ui/status-badge";
 import { toast } from "@/components/ui/toast";
 import {
   browseRecords,
-  deleteCollection,
   deleteRecords,
   getCollectionInfo,
   upsertRecords,
@@ -53,6 +53,7 @@ import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/useAppStore";
 import { useRuntimeStore } from "@/stores/useRuntimeStore";
 import { useTabsStore, type WorkspaceTab } from "@/stores/useTabsStore";
+import { useTransferStore } from "@/stores/useTransferStore";
 import type {
   CollectionSchema,
   CollectionSummary,
@@ -132,7 +133,6 @@ function CollectionTabPane({
   );
   const [upsertOpen, setUpsertOpen] = React.useState(false);
   const [confirmDeleteCol, setConfirmDeleteCol] = React.useState(false);
-  const [deletingCol, setDeletingCol] = React.useState(false);
   const [indexesOpen, setIndexesOpen] = React.useState(false);
   const [draftFilter, setDraftFilter] = React.useState<FilterSpec | null>(
     tab.filter,
@@ -400,19 +400,16 @@ function CollectionTabPane({
 
       <Dialog
         open={confirmDeleteCol}
-        onOpenChange={(next) => {
-          if (!deletingCol) setConfirmDeleteCol(next);
-        }}
+        onOpenChange={setConfirmDeleteCol}
         title="Delete Collection"
-        description={`Permanently delete collection "${tab.collection ?? ""}" and all vectors inside it? This action cannot be undone.`}
-        maxWidthClass="w-[400px]"
+        description={`Permanently delete collection "${tab.collection ?? ""}" and all vectors inside it? Large collections may take a moment and will finish in the background.`}
+        maxWidthClass="w-[420px]"
       >
         <div className="flex justify-end gap-2">
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            disabled={deletingCol}
             onClick={() => setConfirmDeleteCol(false)}
           >
             Cancel
@@ -421,28 +418,25 @@ function CollectionTabPane({
             type="button"
             variant="destructive"
             size="sm"
-            disabled={deletingCol}
             onClick={() => {
-              if (!tab.target || !tab.collection || deletingCol) return;
-              setDeletingCol(true);
-              void deleteCollection(tab.target, tab.collection)
-                .then(() => {
-                  toast.info(`Deleted collection "${tab.collection}"`);
-                  setConfirmDeleteCol(false);
-                  onCollectionDeleted();
-                })
-                .catch((err: unknown) =>
-                  toast.error(
-                    "Delete failed",
-                    err instanceof Error ? err.message : String(err),
-                  ),
+              if (!tab.target || !tab.collection) return;
+              const target = tab.target;
+              const collection = tab.collection;
+              setConfirmDeleteCol(false);
+              void useTransferStore
+                .getState()
+                .deleteCollectionInBackground(
+                  tab.connectionKey,
+                  target,
+                  collection,
+                  tab.title,
                 )
-                .finally(() => {
-                  setDeletingCol(false);
+                .then((ok) => {
+                  if (ok) onCollectionDeleted();
                 });
             }}
           >
-            {deletingCol ? "Deleting..." : "Delete Collection"}
+            Delete Collection
           </Button>
         </div>
       </Dialog>
@@ -505,8 +499,17 @@ export function ExplorerWorkspace({
   const switcherOpen = switcherTab !== null;
   const [createColOpen, setCreateColOpen] = React.useState(false);
   const [deleteColName, setDeleteColName] = React.useState<string | null>(null);
-  const [deletingCol, setDeletingCol] = React.useState(false);
   const [connBusy, setConnBusy] = React.useState(false);
+  const backgroundTasks = useTransferStore((s) => s.backgroundTasks);
+  const deletingResourceKeys = React.useMemo(
+    () =>
+      new Set(
+        backgroundTasks
+          .filter((t) => t.kind === "delete" && t.resourceKey)
+          .map((t) => t.resourceKey as string),
+      ),
+    [backgroundTasks],
+  );
   const [connectingKey, setConnectingKey] = React.useState<string | null>(null);
   const [snippetModalOpen, setSnippetModalOpen] = React.useState(false);
   const connSwitcherBtnRef = React.useRef<HTMLButtonElement | null>(null);
@@ -710,29 +713,19 @@ export function ExplorerWorkspace({
     }
   };
 
-  const handleConfirmDeleteCollection = async () => {
-    if (!resolvedConnection || !deleteColName || deletingCol) return;
-    setDeletingCol(true);
-    try {
-      await deleteCollection(resolvedConnection.target, deleteColName);
-      closeTabsForCollection(resolvedConnection.key, deleteColName);
-      if (activeTab?.collection === deleteColName) {
-        setActiveTabId(null);
-      }
-      toast.info(`Deleted collection "${deleteColName}"`);
-      setDeleteColName(null);
-      await refreshConnectionCollections(
-        resolvedConnection.key,
-        resolvedConnection.target,
-      );
-    } catch (err: unknown) {
-      toast.error(
-        "Failed to delete collection",
-        err instanceof Error ? err.message : String(err),
-      );
-    } finally {
-      setDeletingCol(false);
+  const handleConfirmDeleteCollection = () => {
+    if (!resolvedConnection || !deleteColName) return;
+    const targetCol = deleteColName;
+    const connKey = resolvedConnection.key;
+    const connTarget = resolvedConnection.target;
+    const connName = resolvedConnection.name;
+    setDeleteColName(null);
+    if (activeTab?.collection === targetCol) {
+      setActiveTabId(null);
     }
+    void useTransferStore
+      .getState()
+      .deleteCollectionInBackground(connKey, connTarget, targetCol, connName);
   };
 
   const isTargetReadOnly = React.useCallback(
@@ -1550,20 +1543,27 @@ export function ExplorerWorkspace({
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                    {filteredCollections.map((col) => (
+                    {filteredCollections.map((col) => {
+                      const isDeleting = deletingResourceKeys.has(
+                        `${resolvedConnection.key}:${col.name}`,
+                      );
+                      return (
                       <div
                         key={col.name}
                         role="button"
-                        tabIndex={0}
-                        onClick={() =>
+                        tabIndex={isDeleting ? -1 : 0}
+                        aria-disabled={isDeleting || undefined}
+                        onClick={() => {
+                          if (isDeleting) return;
                           openCollectionTab(
                             resolvedConnection.key,
                             resolvedConnection.target,
                             col.name,
                             resolvedConnection.name,
-                          )
-                        }
+                          );
+                        }}
                         onKeyDown={(e) => {
+                          if (isDeleting) return;
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
                             openCollectionTab(
@@ -1574,16 +1574,33 @@ export function ExplorerWorkspace({
                             );
                           }
                         }}
-                        className="group flex flex-col justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                        className={cn(
+                          "group flex flex-col justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-colors",
+                          isDeleting
+                            ? "opacity-60 pointer-events-none"
+                            : "hover:border-[var(--border-strong)] cursor-pointer",
+                        )}
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                              {isDeleting ? (
+                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--status-error)]" />
+                              ) : (
+                                <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                              )}
                               <h3 className="truncate text-sm font-semibold leading-tight text-[var(--text-primary)]">
                                 {col.name}
                               </h3>
-                              {col.dimensions !== null && (
+                              {isDeleting && (
+                                <Badge
+                                  variant="error"
+                                  className="font-mono text-[10px]"
+                                >
+                                  Deleting...
+                                </Badge>
+                              )}
+                              {!isDeleting && col.dimensions !== null && (
                                 <Badge
                                   variant="default"
                                   className="font-mono text-[10px]"
@@ -1593,9 +1610,11 @@ export function ExplorerWorkspace({
                               )}
                             </div>
                             <div className="mt-1.5 font-mono text-[11px] leading-none text-[var(--text-secondary)]">
-                              {col.vector_count !== null
-                                ? `${col.vector_count.toLocaleString()} vectors`
-                                : "Vector count N/A"}
+                              {isDeleting
+                                ? "Removing collection in background..."
+                                : col.vector_count !== null
+                                  ? `${col.vector_count.toLocaleString()} vectors`
+                                  : "Vector count N/A"}
                             </div>
                           </div>
 
@@ -1603,6 +1622,7 @@ export function ExplorerWorkspace({
                             type="button"
                             variant="secondary"
                             size="sm"
+                            disabled={isDeleting}
                             onClick={(e) => {
                               e.stopPropagation();
                               openCollectionTab(
@@ -1624,6 +1644,7 @@ export function ExplorerWorkspace({
                               type="button"
                               variant="ghost"
                               size="sm"
+                              disabled={isDeleting}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 openSearchTab(
@@ -1642,6 +1663,7 @@ export function ExplorerWorkspace({
                                 type="button"
                                 variant="ghost"
                                 size="sm"
+                                disabled={isDeleting}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   openVisualizerTab(
@@ -1662,16 +1684,18 @@ export function ExplorerWorkspace({
                             type="button"
                             variant="ghost"
                             size="icon"
-                            disabled={resolvedConnection.readOnly}
+                            disabled={resolvedConnection.readOnly || isDeleting}
                             title={
                               resolvedConnection.readOnly
                                 ? "Disabled in Read-Only mode"
-                                : `Delete ${col.name}`
+                                : isDeleting
+                                  ? `Deleting ${col.name}...`
+                                  : `Delete ${col.name}`
                             }
                             aria-label={`Delete collection ${col.name}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (!resolvedConnection.readOnly) {
+                              if (!resolvedConnection.readOnly && !isDeleting) {
                                 setDeleteColName(col.name);
                               }
                             }}
@@ -1680,7 +1704,8 @@ export function ExplorerWorkspace({
                           </Button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </>
@@ -1733,18 +1758,17 @@ export function ExplorerWorkspace({
       <Dialog
         open={Boolean(deleteColName)}
         onOpenChange={(next) => {
-          if (!next && !deletingCol) setDeleteColName(null);
+          if (!next) setDeleteColName(null);
         }}
         title="Delete Collection"
-        description={`Permanently delete collection "${deleteColName ?? ""}" from "${resolvedConnection?.name ?? ""}"?`}
-        maxWidthClass="w-[400px]"
+        description={`Permanently delete collection "${deleteColName ?? ""}" from "${resolvedConnection?.name ?? ""}"? Large collections may take a moment and will finish in the background.`}
+        maxWidthClass="w-[420px]"
       >
         <div className="flex justify-end gap-2">
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            disabled={deletingCol}
             onClick={() => setDeleteColName(null)}
           >
             Cancel
@@ -1753,10 +1777,9 @@ export function ExplorerWorkspace({
             type="button"
             variant="destructive"
             size="sm"
-            disabled={deletingCol}
-            onClick={() => void handleConfirmDeleteCollection()}
+            onClick={handleConfirmDeleteCollection}
           >
-            {deletingCol ? "Deleting..." : "Delete Collection"}
+            Delete Collection
           </Button>
         </div>
       </Dialog>

@@ -56,8 +56,54 @@ pub fn compute_projection(
         });
     }
 
-    // Normalize rectangular matrix X (n x d), centered around column mean
-    let mut centered = vec![0.0f64; n * d];
+    let centered = build_centered_matrix(vectors, n, d);
+    run_projection_on_centered(centered, n, d, method, out_dims, start)
+}
+
+/// Owned variant that drops the input `Vec<Vec<f32>>` immediately after centering
+/// into a single flat `Vec<f32>` buffer, cutting peak RAM ~4x on high-dim samples.
+pub fn compute_projection_owned(
+    vectors: Vec<Vec<f32>>,
+    method: ProjectionMethod,
+    dims: usize,
+) -> Result<ProjectionResult, String> {
+    let start = Instant::now();
+    let out_dims = if dims == 2 { 2 } else { 3 };
+    let n = vectors.len();
+
+    if n == 0 {
+        return Ok(ProjectionResult {
+            coords: Vec::new(),
+            dims: out_dims,
+            method: match method {
+                ProjectionMethod::Pca => "pca".to_string(),
+                ProjectionMethod::Umap => "umap".to_string(),
+            },
+            elapsed_ms: 0,
+            explained_variance: Vec::new(),
+        });
+    }
+
+    let d = vectors.iter().map(|v| v.len()).max().unwrap_or(0);
+    if d == 0 {
+        return Ok(ProjectionResult {
+            coords: vec![[0.0, 0.0, 0.0]; n],
+            dims: out_dims,
+            method: match method {
+                ProjectionMethod::Pca => "pca".to_string(),
+                ProjectionMethod::Umap => "umap".to_string(),
+            },
+            elapsed_ms: start.elapsed().as_millis() as u64,
+            explained_variance: vec![0.0; out_dims],
+        });
+    }
+
+    let centered = build_centered_matrix(&vectors, n, d);
+    drop(vectors);
+    run_projection_on_centered(centered, n, d, method, out_dims, start)
+}
+
+fn build_centered_matrix(vectors: &[Vec<f32>], n: usize, d: usize) -> Vec<f32> {
     let mut mean = vec![0.0f64; d];
     for row in vectors {
         for (j, &val) in row.iter().enumerate() {
@@ -66,28 +112,45 @@ pub fn compute_projection(
             }
         }
     }
+    let inv_n = 1.0 / (n as f64);
     for m in &mut mean {
-        *m /= n as f64;
-    }
-    for (i, row) in vectors.iter().enumerate() {
-        for j in 0..d {
-            let v = row.get(j).copied().unwrap_or(0.0);
-            centered[i * d + j] = if v.is_finite() { v as f64 } else { 0.0 } - mean[j];
-        }
+        *m *= inv_n;
     }
 
+    let mut centered = vec![0.0f32; n * d];
+    for (i, row) in vectors.iter().enumerate() {
+        let base = i * d;
+        for j in 0..d {
+            let v = row.get(j).copied().unwrap_or(0.0);
+            let val = if v.is_finite() { v as f64 } else { 0.0 } - mean[j];
+            centered[base + j] = val as f32;
+        }
+    }
+    centered
+}
+
+fn run_projection_on_centered(
+    mut centered: Vec<f32>,
+    n: usize,
+    d: usize,
+    method: ProjectionMethod,
+    out_dims: usize,
+    start: Instant,
+) -> Result<ProjectionResult, String> {
     let (final_coords, explained_variance) = match method {
-        ProjectionMethod::Pca => compute_pca_coords(&centered, n, d, out_dims),
+        ProjectionMethod::Pca => compute_pca_coords_in_place(&mut centered, n, d, out_dims),
         ProjectionMethod::Umap => {
             if d > UMAP_PRE_PCA_DIMS && n > 3 {
                 // Pre-reduce high-dimensional embeddings (e.g. 1536d/3072d) to 32 PCA dims
-                // before UMAP k-NN graph construction for a 30x-50x speedup.
+                // in-place, then drop the full centered matrix before UMAP k-NN.
                 let k_pre = UMAP_PRE_PCA_DIMS.min(n - 1).min(d).max(out_dims);
-                let (pre_matrix, all_explained) = compute_pca_matrix(&centered, n, d, k_pre);
+                let (pre_matrix, all_explained) =
+                    compute_pca_matrix_in_place(&mut centered, n, d, k_pre);
+                drop(centered);
                 let mut pca_init = vec![[0.0f32; 3]; n];
                 for i in 0..n {
                     for c in 0..out_dims.min(k_pre) {
-                        let val = pre_matrix[i * k_pre + c] as f32;
+                        let val = pre_matrix[i * k_pre + c];
                         pca_init[i][c] = if val.is_finite() { val } else { 0.0 };
                     }
                 }
@@ -96,7 +159,11 @@ pub fn compute_projection(
                 let explained = all_explained.into_iter().take(out_dims).collect();
                 (umap_coords, explained)
             } else {
-                let (pca_coords, explained) = compute_pca_coords(&centered, n, d, out_dims);
+                // d <= 32, so cloning for PCA initialization is tiny (< 1 MB).
+                let mut pca_work = centered.clone();
+                let (pca_coords, explained) =
+                    compute_pca_coords_in_place(&mut pca_work, n, d, out_dims);
+                drop(pca_work);
                 let umap_coords =
                     compute_umap_from_init(&centered, n, d, out_dims, &pca_coords);
                 (umap_coords, explained)
@@ -117,8 +184,8 @@ pub fn compute_projection(
     })
 }
 
-fn compute_pca_coords(
-    centered: &[f64],
+fn compute_pca_coords_in_place(
+    work: &mut [f32],
     n: usize,
     d: usize,
     out_dims: usize,
@@ -126,11 +193,11 @@ fn compute_pca_coords(
     if n <= 1 {
         return (vec![[0.0, 0.0, 0.0]; n], vec![0.0; out_dims]);
     }
-    let (mat, explained) = compute_pca_matrix(centered, n, d, out_dims);
+    let (mat, explained) = compute_pca_matrix_in_place(work, n, d, out_dims);
     let mut coords = vec![[0.0f32; 3]; n];
     for i in 0..n {
         for c in 0..out_dims {
-            let val = mat[i * out_dims + c] as f32;
+            let val = mat[i * out_dims + c];
             coords[i][c] = if val.is_finite() { val } else { 0.0 };
         }
     }
@@ -138,17 +205,23 @@ fn compute_pca_coords(
 }
 
 /// Computes the top `k` principal component projections (n x k row-major) and
-/// explained variance ratios using direct deflated power iteration on X (O(n * d * k)),
-/// avoiding O(n * d^2) or O(n^2 * d) matrix materialization for large n and d.
-fn compute_pca_matrix(
-    centered: &[f64],
+/// explained variance ratios using direct in-place deflated power iteration on X
+/// (`O(n * d * k)`), avoiding any full matrix clone or `O(d^2)` covariance matrix.
+fn compute_pca_matrix_in_place(
+    work: &mut [f32],
     n: usize,
     d: usize,
     k: usize,
-) -> (Vec<f64>, Vec<f32>) {
-    let total_var: f64 = centered.iter().map(|x| x * x).sum::<f64>().max(1e-12);
-    let mut work = centered.to_vec();
-    let mut out = vec![0.0f64; n * k];
+) -> (Vec<f32>, Vec<f32>) {
+    let total_var: f64 = work
+        .iter()
+        .map(|&x| {
+            let xf = x as f64;
+            xf * xf
+        })
+        .sum::<f64>()
+        .max(1e-12);
+    let mut out = vec![0.0f32; n * k];
     let mut explained = Vec::with_capacity(k);
 
     let max_iters = if k > 6 { 18 } else { 32 };
@@ -169,7 +242,7 @@ fn compute_pca_matrix(
                 let row = &work[i * d..(i + 1) * d];
                 let mut sum = 0.0f64;
                 for j in 0..d {
-                    sum += row[j] * v[j];
+                    sum += (row[j] as f64) * v[j];
                 }
                 xv[i] = sum;
             }
@@ -182,7 +255,7 @@ fn compute_pca_matrix(
                 }
                 let row = &work[i * d..(i + 1) * d];
                 for j in 0..d {
-                    next_v[j] += scale * row[j];
+                    next_v[j] += scale * (row[j] as f64);
                 }
             }
 
@@ -213,15 +286,15 @@ fn compute_pca_matrix(
             let row = &work[i * d..(i + 1) * d];
             let mut proj = 0.0f64;
             for j in 0..d {
-                proj += row[j] * v[j];
+                proj += (row[j] as f64) * v[j];
             }
             xv[i] = proj;
-            out[i * k + comp] = proj;
+            out[i * k + comp] = proj as f32;
         }
         let exact_var: f64 = xv.iter().map(|x| x * x).sum();
         explained.push(((exact_var / total_var) as f32).clamp(0.0, 1.0));
 
-        // Deflate work: work -= xv * v^T
+        // Deflate work in-place: work -= xv * v^T
         for i in 0..n {
             let p = xv[i];
             if p == 0.0 {
@@ -229,7 +302,7 @@ fn compute_pca_matrix(
             }
             let row = &mut work[i * d..(i + 1) * d];
             for j in 0..d {
-                row[j] -= p * v[j];
+                row[j] = ((row[j] as f64) - p * v[j]) as f32;
             }
         }
     }
@@ -251,7 +324,7 @@ fn normalize(v: &mut [f64]) -> f64 {
 /// builds exact k-NN fuzzy simplicial graph on (optionally PCA-pre-reduced) vectors,
 /// and optimizes 2D/3D layout with attractive/repulsive SGD forces.
 fn compute_umap_from_init(
-    centered: &[f64],
+    centered: &[f32],
     n: usize,
     d: usize,
     out_dims: usize,
@@ -294,7 +367,7 @@ fn compute_umap_from_init(
             let row_j = &centered[j * d..(j + 1) * d];
             let mut sq = 0.0f64;
             for col in 0..d {
-                let diff = row_i[col] - row_j[col];
+                let diff = (row_i[col] as f64) - (row_j[col] as f64);
                 sq += diff * diff;
             }
             dists.push((j, sq.sqrt()));

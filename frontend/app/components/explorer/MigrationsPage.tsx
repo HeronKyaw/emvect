@@ -1,5 +1,4 @@
 import * as React from "react";
-import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   ArrowRight,
@@ -10,6 +9,7 @@ import {
   Loader2,
   RefreshCw,
   Repeat2,
+  Square,
 } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { FilterBuilder } from "@/components/search/FilterBuilder";
@@ -18,17 +18,12 @@ import { Button } from "@/components/ui/button";
 import { EngineIcon } from "@/components/ui/engine-icon";
 import { toast } from "@/components/ui/toast";
 import { listCollections } from "@/ipc/explorer";
-import { isTauriRuntime } from "@/ipc/system";
-import {
-  migrateCollection,
-  type MigrationResult,
-  type TransferProgressEvent,
-} from "@/ipc/transfer";
 import { isEmbeddedEngine } from "@/lib/engineVersions";
 import { formatUserError } from "@/lib/errors";
 import { useAppStore } from "@/stores/useAppStore";
 import { useRuntimeStore } from "@/stores/useRuntimeStore";
 import { useTabsStore } from "@/stores/useTabsStore";
+import { useTransferStore } from "@/stores/useTransferStore";
 import type {
   CollectionSummary,
   ConnectionTarget,
@@ -41,20 +36,6 @@ interface ConnectionOption {
   engineType: string;
   readOnly: boolean;
   target: ConnectionTarget;
-}
-
-interface MigrationRunRecord {
-  id: string;
-  sourceLabel: string;
-  sourceEngine: string;
-  sourceCollection: string;
-  destKey: string;
-  destTarget: ConnectionTarget;
-  destLabel: string;
-  destEngine: string;
-  destCollection: string;
-  result: MigrationResult;
-  finishedAt: string;
 }
 
 /** Dedicated workspace view for migrating collections between any two databases. */
@@ -121,12 +102,14 @@ export function MigrationsPage() {
   const [destMetric, setDestMetric] = React.useState("Cosine");
   const [reembedProfileId, setReembedProfileId] = React.useState("");
   const [batchSize, setBatchSize] = React.useState("128");
+  const [maxRecords, setMaxRecords] = React.useState("");
 
-  const [migrating, setMigrating] = React.useState(false);
-  const [progress, setProgress] = React.useState<TransferProgressEvent | null>(
-    null,
-  );
-  const [history, setHistory] = React.useState<MigrationRunRecord[]>([]);
+  const activeMigration = useTransferStore((s) => s.activeMigration);
+  const history = useTransferStore((s) => s.migrationHistory);
+  const runMigration = useTransferStore((s) => s.runMigration);
+  const stopMigration = useTransferStore((s) => s.stopMigration);
+  const migrating = Boolean(activeMigration);
+  const progress = activeMigration?.progress ?? null;
 
   // Initialize default source & destination keys when connections become available
   React.useEffect(() => {
@@ -219,22 +202,6 @@ export function MigrationsPage() {
     }
   }, [sourceCollection]);
 
-  React.useEffect(() => {
-    if (!migrating || !isTauriRuntime()) return;
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void listen<TransferProgressEvent>("transfer-progress", (event) => {
-      if (active) setProgress(event.payload);
-    }).then((fn) => {
-      if (active) unlisten = fn;
-      else fn();
-    });
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [migrating]);
-
   const activeSourceMeta =
     sourceCollections.find((c) => c.name === sourceCollection) ?? null;
 
@@ -251,30 +218,14 @@ export function MigrationsPage() {
 
   const handleStartMigration = async () => {
     if (!selectedSource || !selectedDest || !canStart) return;
-    setMigrating(true);
-    setProgress(null);
 
+    const selectedProfile = embeddingProfiles.find(
+      (p) => p.id === reembedProfileId,
+    );
+    const parsedMax = maxRecords.trim() ? Number(maxRecords.trim()) : null;
     try {
-      const selectedProfile = embeddingProfiles.find(
-        (p) => p.id === reembedProfileId,
-      );
-      const res = await migrateCollection({
-        source_target: selectedSource.target,
-        source_collection: sourceCollection,
-        dest_target: selectedDest.target,
-        dest_collection: targetDestCollection,
-        create_dest_if_missing: destMode === "new",
-        dest_dimensions:
-          selectedProfile?.dimensions ?? activeSourceMeta?.dimensions ?? null,
-        dest_distance_metric: destMode === "new" ? destMetric : null,
-        filter: filterSpec,
-        reembed_profile_id: reembedProfileId || null,
-        batch_size: Math.max(16, Number(batchSize) || 128),
-      });
-
-      setHistory((prev) => [
+      await runMigration(
         {
-          id: `${Date.now()}`,
           sourceLabel: selectedSource.label,
           sourceEngine: selectedSource.engineType,
           sourceCollection,
@@ -283,30 +234,28 @@ export function MigrationsPage() {
           destLabel: selectedDest.label,
           destEngine: selectedDest.engineType,
           destCollection: targetDestCollection,
-          result: res,
-          finishedAt: new Date().toLocaleTimeString(),
         },
-        ...prev,
-      ]);
-
-      void refreshConnectionCollections(selectedDest.key, selectedDest.target);
+        {
+          source_target: selectedSource.target,
+          source_collection: sourceCollection,
+          dest_target: selectedDest.target,
+          dest_collection: targetDestCollection,
+          create_dest_if_missing: destMode === "new",
+          dest_dimensions:
+            selectedProfile?.dimensions ?? activeSourceMeta?.dimensions ?? null,
+          dest_distance_metric: destMode === "new" ? destMetric : null,
+          filter: filterSpec,
+          reembed_profile_id: reembedProfileId || null,
+          batch_size: Math.max(16, Number(batchSize) || 128),
+          max_records:
+            parsedMax && Number.isFinite(parsedMax) && parsedMax > 0
+              ? Math.floor(parsedMax)
+              : null,
+        },
+      );
       void loadDestCollections(selectedDest.target);
-
-      if (res.failed === 0) {
-        toast.success(
-          `Migrated ${res.migrated.toLocaleString()} records`,
-          `Moved to ${selectedDest.label} · ${targetDestCollection}`,
-        );
-      } else {
-        toast.error(
-          `Migrated ${res.migrated} with ${res.failed} failure(s)`,
-          res.errors[0] ?? "Inspect migration summary for details.",
-        );
-      }
-    } catch (err: unknown) {
-      toast.error("Migration failed", formatUserError(err));
-    } finally {
-      setMigrating(false);
+    } catch {
+      // Error toast is already handled by useTransferStore.runMigration
     }
   };
 
@@ -562,8 +511,8 @@ export function MigrationsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="min-w-0">
                   <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                     Distance Metric
                   </label>
@@ -571,7 +520,7 @@ export function MigrationsPage() {
                     value={destMetric}
                     disabled={migrating || destMode !== "new"}
                     onChange={(e) => setDestMetric(e.target.value)}
-                    className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] disabled:opacity-60 focus:border-[var(--accent-primary)] focus:outline-none"
+                    className="h-8 w-full truncate rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] disabled:opacity-60 focus:border-[var(--accent-primary)] focus:outline-none"
                   >
                     <option value="Cosine">Cosine</option>
                     <option value="Euclid">Euclidean</option>
@@ -579,7 +528,7 @@ export function MigrationsPage() {
                   </select>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                     Re-Embedding
                   </label>
@@ -587,7 +536,7 @@ export function MigrationsPage() {
                     value={reembedProfileId}
                     disabled={migrating}
                     onChange={(e) => setReembedProfileId(e.target.value)}
-                    className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                    className="h-8 w-full truncate rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                   >
                     <option value="">Keep Existing Vectors</option>
                     {embeddingProfiles.map((p) => (
@@ -598,7 +547,7 @@ export function MigrationsPage() {
                   </select>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                     Batch Size
                   </label>
@@ -609,6 +558,22 @@ export function MigrationsPage() {
                     value={batchSize}
                     disabled={migrating}
                     onChange={(e) => setBatchSize(e.target.value)}
+                    className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                    Max Records
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={maxRecords}
+                    disabled={migrating}
+                    placeholder="All"
+                    title="Leave blank to migrate all records"
+                    onChange={(e) => setMaxRecords(e.target.value)}
                     className="h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                   />
                 </div>
@@ -639,34 +604,66 @@ export function MigrationsPage() {
                 )}
               </div>
 
-              <Button
-                type="button"
-                disabled={!canStart}
-                onClick={() => void handleStartMigration()}
-              >
-                {migrating ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Repeat2 className="h-3.5 w-3.5" />
+              <div className="flex items-center gap-2">
+                {migrating && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={activeMigration?.cancelling}
+                    onClick={() => void stopMigration()}
+                    className="border-[var(--status-error)]/40 text-[var(--status-error)] hover:bg-[var(--status-error)]/10"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    {activeMigration?.cancelling ? "Stopping..." : "Stop"}
+                  </Button>
                 )}
-                {migrating ? "Migrating..." : "Start Migration"}
-              </Button>
+                <Button
+                  type="button"
+                  disabled={!canStart}
+                  onClick={() => void handleStartMigration()}
+                >
+                  {migrating ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Repeat2 className="h-3.5 w-3.5" />
+                  )}
+                  {migrating
+                    ? activeMigration?.cancelling
+                      ? "Stopping..."
+                      : "Migrating..."
+                    : "Start Migration"}
+                </Button>
+              </div>
             </div>
 
-            {migrating && (
+            {migrating && activeMigration && (
               <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-                <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                  <span>{progress?.message ?? "Migrating records..."}</span>
-                  <span className="font-mono">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                  <span className="truncate">
+                    <span className="font-mono font-semibold text-[var(--text-primary)]">
+                      {activeMigration.sourceCollection} → {activeMigration.destCollection}
+                    </span>
+                    {" · "}
+                    {progress?.message ?? "Migrating records..."}
+                  </span>
+                  <span className="shrink-0 font-mono">
                     {progress
-                      ? `${progress.processed.toLocaleString()} / ${progress.total.toLocaleString()} (${progressPct}%)`
+                      ? progress.total > 0
+                        ? `${progress.processed.toLocaleString()} / ${progress.total.toLocaleString()} (${progressPct}%)`
+                        : `${progress.processed.toLocaleString()} processed`
                       : "Starting..."}
                   </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
                   <div
-                    className="h-full bg-[var(--accent-primary)] transition-all duration-150"
-                    style={{ width: `${Math.max(4, progressPct)}%` }}
+                    className={`h-full bg-[var(--accent-primary)] transition-all duration-150 ${
+                      !progress || progress.total <= 0 ? "w-1/3 animate-pulse" : ""
+                    }`}
+                    style={
+                      progress && progress.total > 0
+                        ? { width: `${Math.max(4, progressPct)}%` }
+                        : undefined
+                    }
                   />
                 </div>
               </div>
@@ -703,6 +700,11 @@ export function MigrationsPage() {
                       <Badge variant="running" className="font-mono text-[10px]">
                         {run.result.migrated.toLocaleString()} migrated
                       </Badge>
+                      {run.result.cancelled && (
+                        <Badge variant="warning" className="font-mono text-[10px]">
+                          stopped
+                        </Badge>
+                      )}
                       {run.result.failed > 0 && (
                         <Badge variant="error" className="font-mono text-[10px]">
                           {run.result.failed} failed

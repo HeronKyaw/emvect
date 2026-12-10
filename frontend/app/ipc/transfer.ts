@@ -48,6 +48,7 @@ export interface MigrationResult {
   skipped: number;
   failed: number;
   errors: string[];
+  cancelled?: boolean;
 }
 
 export type ChunkStrategy = "recursive" | "markdown_headers";
@@ -153,6 +154,10 @@ export async function migrateCollection(
   request: MigrateCollectionRequest,
 ): Promise<MigrationResult> {
   return invoke<MigrationResult>("migrate_collection", { request });
+}
+
+export async function cancelMigration(): Promise<void> {
+  return invoke<void>("cancel_migration");
 }
 
 export async function previewDocumentChunks(

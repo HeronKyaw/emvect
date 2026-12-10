@@ -1,5 +1,4 @@
 import * as React from "react";
-import Plotly, { type PlotlyHTMLElement } from "plotly.js-dist-min";
 import {
   AlertTriangle,
   ChevronDown,
@@ -12,6 +11,10 @@ import {
   X,
 } from "lucide-react";
 import { MetadataDrawer } from "@/components/explorer/MetadataDrawer";
+import {
+  ScatterCanvas,
+  type PreparedScatterData,
+} from "@/components/visualizer/ScatterCanvas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -32,6 +35,26 @@ import { SWATCH_PRESETS } from "@/types/system";
 
 const MAX_CATEGORY_TRACES = 15;
 const MAX_SAMPLE_POINTS = 5_000;
+
+function lerpTealColor(t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  // #0F766E (15,118,110) -> #14B8A6 (20,184,166) -> #99F6E4 (153,246,228)
+  let r: number;
+  let g: number;
+  let b: number;
+  if (clamped < 0.5) {
+    const u = clamped * 2;
+    r = Math.round(15 + (20 - 15) * u);
+    g = Math.round(118 + (184 - 118) * u);
+    b = Math.round(110 + (166 - 110) * u);
+  } else {
+    const u = (clamped - 0.5) * 2;
+    r = Math.round(20 + (153 - 20) * u);
+    g = Math.round(184 + (246 - 184) * u);
+    b = Math.round(166 + (228 - 166) * u);
+  }
+  return `rgb(${r},${g},${b})`;
+}
 
 interface LegendEntry {
   label: string;
@@ -57,12 +80,10 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
   const [colorField, setColorField] = React.useState<string>("");
   const [legendOpen, setLegendOpen] = React.useState(false);
   const [guideOpen, setGuideOpen] = React.useState(false);
-  const [legendEntries, setLegendEntries] = React.useState<LegendEntry[]>([]);
   const [plotData, setPlotData] = React.useState<PlotSnapshot | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [renderError, setRenderError] = React.useState<string | null>(null);
 
-  const plotRef = React.useRef<HTMLDivElement | null>(null);
   const requestIdRef = React.useRef(0);
 
   const records = plotData?.records ?? [];
@@ -232,211 +253,178 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
     return () => window.clearTimeout(t);
   }, [computeMap]);
 
-  React.useEffect(() => {
-    const container = plotRef.current;
-    if (!container) return;
-
+  const { preparedData, legendEntries } = React.useMemo<{
+    preparedData: PreparedScatterData | null;
+    legendEntries: LegendEntry[];
+  }>(() => {
     if (!plotData || plotData.records.length === 0) {
-      try {
-        Plotly.purge(container);
-      } catch {
-        // Ignore purge errors on unmounted/empty containers
-      }
-      return;
+      return { preparedData: null, legendEntries: [] };
     }
-
     const { records: curRecords, projection: curProjection } = plotData;
     const count = Math.min(curRecords.length, curProjection.coords.length);
-    if (count === 0) return;
-
-    let cancelled = false;
-
-    try {
-      const isDark = resolvedTheme === "dark";
-      const bgCanvas = isDark ? "#090C12" : "#F8FAFC";
-      const gridColor = isDark ? "#1E2738" : "#E2E8F0";
-      const textColor = isDark ? "#94A3B8" : "#475569";
-
-      const boundedRecords = curRecords.slice(0, count);
-      const boundedCoords = curProjection.coords.slice(0, count);
-
-      const hoverTexts = boundedRecords.map((r) => {
-        const doc = r.document ? `<br>${r.document.slice(0, 80)}` : "";
-        const fieldLine =
-          colorField && r.payload?.[colorField] !== undefined
-            ? `<br>${colorField}: ${String(r.payload[colorField])}`
-            : "";
-        return `<b>${r.id}</b>${fieldLine}${doc}`;
-      });
-
-      const values = colorField
-        ? boundedRecords.map((r) => r.payload?.[colorField])
-        : [];
-      const allNumeric =
-        Boolean(colorField) &&
-        values.some((v) => typeof v === "number") &&
-        values.every((v) => v === undefined || typeof v === "number");
-
-      const traces: Record<string, unknown>[] = [];
-      const nextLegend: LegendEntry[] = [];
-      const plotDims = curProjection.dims === 2 ? 2 : 3;
-      const isDense = count > 1_500;
-      const markerSize = plotDims === 3 ? (isDense ? 3 : 4) : isDense ? 5 : 7;
-      const markerOpacity = isDense ? 0.72 : 0.88;
-
-      if (colorField && !allNumeric) {
-        const groups = new Map<string, number[]>();
-        boundedRecords.forEach((r, idx) => {
-          const raw = r.payload?.[colorField];
-          const label =
-            raw === undefined || raw === null ? "(unset)" : String(raw);
-          const arr = groups.get(label) ?? [];
-          arr.push(idx);
-          groups.set(label, arr);
-        });
-
-        // Cap categorical traces to top MAX_CATEGORY_TRACES to keep WebGL fast
-        const sortedGroups = Array.from(groups.entries()).sort(
-          (a, b) => b[1].length - a[1].length,
-        );
-        const topGroups = sortedGroups.slice(0, MAX_CATEGORY_TRACES);
-        const overflowGroups = sortedGroups.slice(MAX_CATEGORY_TRACES);
-        if (overflowGroups.length > 0) {
-          const otherIndices: number[] = [];
-          for (const [, idxs] of overflowGroups) {
-            otherIndices.push(...idxs);
-          }
-          topGroups.push([
-            `Other (${overflowGroups.length} groups)`,
-            otherIndices,
-          ]);
-        }
-
-        let colorIdx = 0;
-        for (const [label, indices] of topGroups) {
-          const isOther =
-            overflowGroups.length > 0 && colorIdx === topGroups.length - 1;
-          const swatch = isOther
-            ? "#64748B"
-            : SWATCH_PRESETS[colorIdx % SWATCH_PRESETS.length].hex;
-          colorIdx += 1;
-
-          nextLegend.push({ label, color: swatch, count: indices.length });
-
-          traces.push({
-            type: plotDims === 3 ? "scatter3d" : "scattergl",
-            mode: "markers",
-            name: label,
-            x: indices.map((i) => boundedCoords[i]?.[0] ?? 0),
-            y: indices.map((i) => boundedCoords[i]?.[1] ?? 0),
-            ...(plotDims === 3
-              ? { z: indices.map((i) => boundedCoords[i]?.[2] ?? 0) }
-              : {}),
-            text: indices.map((i) => hoverTexts[i]),
-            customdata: indices,
-            hoverinfo: "text",
-            marker: {
-              size: markerSize,
-              color: swatch,
-              opacity: isOther ? 0.5 : markerOpacity,
-            },
-          });
-        }
-      } else {
-        const numericColors = allNumeric
-          ? boundedRecords.map((r) => Number(r.payload?.[colorField] ?? 0))
-          : undefined;
-        traces.push({
-          type: plotDims === 3 ? "scatter3d" : "scattergl",
-          mode: "markers",
-          name: tab.collection ?? "Vectors",
-          x: boundedCoords.map((c) => c[0]),
-          y: boundedCoords.map((c) => c[1]),
-          ...(plotDims === 3 ? { z: boundedCoords.map((c) => c[2]) } : {}),
-          text: hoverTexts,
-          customdata: boundedRecords.map((_, i) => i),
-          hoverinfo: "text",
-          marker: {
-            size: markerSize,
-            color: numericColors ?? "#14B8A6",
-            colorscale: allNumeric ? "Teal" : undefined,
-            showscale: allNumeric,
-            opacity: markerOpacity,
-          },
-        });
-      }
-
-      setLegendEntries(nextLegend);
-      if (nextLegend.length === 0) {
-        setLegendOpen(false);
-      }
-
-      const layout: Record<string, unknown> = {
-        paper_bgcolor: bgCanvas,
-        plot_bgcolor: bgCanvas,
-        font: { color: textColor, size: 11 },
-        margin: { l: 28, r: 20, t: 18, b: 28 },
-        showlegend: false,
-        xaxis: { gridcolor: gridColor, zerolinecolor: gridColor, title: "Dim 1" },
-        yaxis: { gridcolor: gridColor, zerolinecolor: gridColor, title: "Dim 2" },
-        scene: {
-          xaxis: { gridcolor: gridColor, title: "Dim 1" },
-          yaxis: { gridcolor: gridColor, title: "Dim 2" },
-          zaxis: { gridcolor: gridColor, title: "Dim 3" },
-        },
-        hovermode: "closest",
-      };
-
-      void Plotly.react(container, traces, layout, {
-        responsive: true,
-        displaylogo: false,
-      })
-        .then((el: PlotlyHTMLElement) => {
-          if (cancelled) return;
-          setRenderError(null);
-          el.removeAllListeners?.("plotly_click");
-          el.on("plotly_click", (evt) => {
-            const pt = evt.points?.[0];
-            const idx =
-              typeof pt?.customdata === "number"
-                ? pt.customdata
-                : pt?.pointIndex ?? pt?.pointNumber;
-            if (typeof idx === "number" && boundedRecords[idx]) {
-              updateTab(tab.id, {
-                selectedRecord: boundedRecords[idx],
-                drawerOpen: true,
-              });
-            }
-          });
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return;
-          const msg = err instanceof Error ? err.message : String(err);
-          debugLog.error("visualizer", "Plotly WebGL render failed", msg);
-          setRenderError(`Chart render error: ${msg}`);
-        });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      debugLog.error("visualizer", "Failed to prepare scatter plot traces", msg);
-      setRenderError(`Plot build error: ${msg}`);
+    if (count === 0) {
+      return { preparedData: null, legendEntries: [] };
     }
 
-    return () => {
-      cancelled = true;
-    };
-  }, [plotData, colorField, resolvedTheme, tab.id, tab.collection, updateTab]);
+    const plotDims: 2 | 3 = curProjection.dims === 2 ? 2 : 3;
+    const xs = new Float32Array(count);
+    const ys = new Float32Array(count);
+    const zs = new Float32Array(count);
 
-  React.useEffect(() => {
-    const container = plotRef.current;
-    return () => {
-      requestIdRef.current += 1;
-      if (container) {
-        try {
-          Plotly.purge(container);
-        } catch {
-          // Ignore cleanup errors
+    // Center and normalize coordinates into [-1, 1] preserving aspect ratio
+    let minX = Infinity,
+      maxX = -Infinity;
+    let minY = Infinity,
+      maxY = -Infinity;
+    let minZ = Infinity,
+      maxZ = -Infinity;
+
+    for (let i = 0; i < count; i++) {
+      const c = curProjection.coords[i];
+      const x = Number.isFinite(c?.[0]) ? c[0] : 0;
+      const y = Number.isFinite(c?.[1]) ? c[1] : 0;
+      const z = plotDims === 3 && Number.isFinite(c?.[2]) ? c[2] : 0;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+
+    const midX = (minX + maxX) * 0.5;
+    const midY = (minY + maxY) * 0.5;
+    const midZ = (minZ + maxZ) * 0.5;
+    const halfSpan = Math.max(
+      (maxX - minX) * 0.5,
+      (maxY - minY) * 0.5,
+      plotDims === 3 ? (maxZ - minZ) * 0.5 : 0,
+      1e-6,
+    );
+
+    for (let i = 0; i < count; i++) {
+      const c = curProjection.coords[i];
+      const x = Number.isFinite(c?.[0]) ? c[0] : 0;
+      const y = Number.isFinite(c?.[1]) ? c[1] : 0;
+      const z = plotDims === 3 && Number.isFinite(c?.[2]) ? c[2] : 0;
+      xs[i] = (x - midX) / halfSpan;
+      ys[i] = (y - midY) / halfSpan;
+      zs[i] = plotDims === 3 ? (z - midZ) / halfSpan : 0;
+    }
+
+    const isDense = count > 1_500;
+    const defaultAlpha = isDense ? 0.72 : 0.88;
+    const colors = new Array<string>(count);
+    const alphas = new Float32Array(count);
+    const nextLegend: LegendEntry[] = [];
+    let numericScale: { field: string; min: number; max: number } | null = null;
+
+    let hasNumeric = false;
+    let allNumeric = Boolean(colorField);
+    if (colorField) {
+      for (let i = 0; i < count; i++) {
+        const v = curRecords[i].payload?.[colorField];
+        if (typeof v === "number" && Number.isFinite(v)) {
+          hasNumeric = true;
+        } else if (v !== undefined) {
+          allNumeric = false;
+          break;
         }
       }
+      allNumeric = allNumeric && hasNumeric;
+    }
+
+    if (colorField && !allNumeric) {
+      const groups = new Map<string, number[]>();
+      for (let i = 0; i < count; i++) {
+        const raw = curRecords[i].payload?.[colorField];
+        const label =
+          raw === undefined || raw === null ? "(unset)" : String(raw);
+        let arr = groups.get(label);
+        if (!arr) {
+          arr = [];
+          groups.set(label, arr);
+        }
+        arr.push(i);
+      }
+
+      const sortedGroups = Array.from(groups.entries()).sort(
+        (a, b) => b[1].length - a[1].length,
+      );
+      const topGroups = sortedGroups.slice(0, MAX_CATEGORY_TRACES);
+      const overflowGroups = sortedGroups.slice(MAX_CATEGORY_TRACES);
+
+      topGroups.forEach(([label, indices], idx) => {
+        const swatch = SWATCH_PRESETS[idx % SWATCH_PRESETS.length].hex;
+        nextLegend.push({ label, color: swatch, count: indices.length });
+        for (const ptIdx of indices) {
+          colors[ptIdx] = swatch;
+          alphas[ptIdx] = defaultAlpha;
+        }
+      });
+
+      if (overflowGroups.length > 0) {
+        let overflowCount = 0;
+        for (const [, indices] of overflowGroups) {
+          overflowCount += indices.length;
+          for (const ptIdx of indices) {
+            colors[ptIdx] = "#64748B";
+            alphas[ptIdx] = 0.5;
+          }
+        }
+        nextLegend.push({
+          label: `Other (${overflowGroups.length} groups)`,
+          color: "#64748B",
+          count: overflowCount,
+        });
+      }
+    } else if (colorField && allNumeric) {
+      let minVal = Infinity;
+      let maxVal = -Infinity;
+      for (let i = 0; i < count; i++) {
+        const v = Number(curRecords[i].payload?.[colorField] ?? 0);
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+      }
+      const range = Math.max(maxVal - minVal, 1e-9);
+      numericScale = { field: colorField, min: minVal, max: maxVal };
+      for (let i = 0; i < count; i++) {
+        const v = Number(curRecords[i].payload?.[colorField] ?? minVal);
+        colors[i] = lerpTealColor((v - minVal) / range);
+        alphas[i] = defaultAlpha;
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        colors[i] = "#14B8A6";
+        alphas[i] = defaultAlpha;
+      }
+    }
+
+    return {
+      preparedData: {
+        count,
+        dims: plotDims,
+        xs,
+        ys,
+        zs,
+        bounds: { midX, midY, midZ, halfSpan },
+        colors,
+        alphas,
+        numericScale,
+      },
+      legendEntries: nextLegend,
+    };
+  }, [plotData, colorField]);
+
+  React.useEffect(() => {
+    if (legendEntries.length === 0) {
+      setLegendOpen(false);
+    }
+  }, [legendEntries.length]);
+
+  React.useEffect(() => {
+    return () => {
+      requestIdRef.current += 1;
     };
   }, []);
 
@@ -707,7 +695,22 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
 
         {/* Plot Canvas */}
         <div className="relative min-h-0 flex-1 bg-[var(--bg-canvas)]">
-          <div ref={plotRef} className="h-full w-full" />
+          <ScatterCanvas
+            data={preparedData}
+            records={records}
+            colorField={colorField}
+            selectedIndex={selectedIndex}
+            resolvedTheme={resolvedTheme}
+            onSelectIndex={(idx) => {
+              const rec = records[idx];
+              if (rec) {
+                updateTab(tab.id, {
+                  selectedRecord: rec,
+                  drawerOpen: true,
+                });
+              }
+            }}
+          />
 
           {/* Floating Collapsible Legend (keeps 100% of 2D/3D canvas unobstructed) */}
           {legendEntries.length > 0 && !renderError && (
@@ -849,3 +852,5 @@ export function EmbeddingScatterPlot({ tab }: { tab: WorkspaceTab }) {
     </div>
   );
 }
+
+export default EmbeddingScatterPlot;

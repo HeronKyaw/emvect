@@ -4,7 +4,7 @@ use tauri::State;
 use crate::adapters::{
     resolve_adapter, BrowseRecordsRequest, ConnectionTarget, FilterSpec, VectorRecord,
 };
-use crate::analytics::projection::{compute_projection, ProjectionMethod, ProjectionResult};
+use crate::analytics::projection::{compute_projection_owned, ProjectionMethod, ProjectionResult};
 use crate::AppState;
 
 const MAX_PROJECTION_SAMPLE: usize = 5_000;
@@ -23,7 +23,7 @@ pub async fn compute_embedding_projection(
     method: ProjectionMethod,
     dims: usize,
 ) -> Result<ProjectionResult, String> {
-    tokio::task::spawn_blocking(move || compute_projection(&vectors, method, dims))
+    tokio::task::spawn_blocking(move || compute_projection_owned(vectors, method, dims))
         .await
         .map_err(|e| format!("Projection worker panicked: {}", e))?
 }
@@ -113,7 +113,8 @@ pub async fn project_collection_sample(
         }
     }
 
-    let projection = tokio::task::spawn_blocking(move || compute_projection(&vectors, method, dims))
+    let projection =
+        tokio::task::spawn_blocking(move || compute_projection_owned(vectors, method, dims))
         .await
         .map_err(|e| format!("Projection worker panicked: {}", e))??;
 

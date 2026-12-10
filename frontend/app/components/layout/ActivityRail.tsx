@@ -9,6 +9,7 @@ import {
 } from "@/stores/useAppStore";
 import { useRuntimeStore } from "@/stores/useRuntimeStore";
 import { useTabsStore } from "@/stores/useTabsStore";
+import { useTransferStore } from "@/stores/useTransferStore";
 import { useUpdaterStore } from "@/stores/useUpdaterStore";
 import type { ActivitySection } from "@/types/system";
 
@@ -42,6 +43,7 @@ export function ActivityRail() {
   );
   const remoteCount = useTabsStore((s) => s.remoteConnections.length);
   const setActiveTabId = useTabsStore((s) => s.setActiveTabId);
+  const activeMigration = useTransferStore((s) => s.activeMigration);
   const updateAvailable = useUpdaterStore(
     (s) =>
       Boolean(s.availableUpdate) &&
@@ -150,6 +152,22 @@ export function ActivityRail() {
                   <span className="inline-flex items-center gap-1 rounded-full border border-[var(--status-running)]/30 bg-[var(--status-running)]/15 px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--status-running)]">
                     <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-running)]" />
                     {runningCount}
+                  </span>
+                )}
+
+                {item.id === "migrations" && activeMigration && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/15 px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--accent-primary)]">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent-primary)]" />
+                    {activeMigration.progress && activeMigration.progress.total > 0
+                      ? `${Math.min(
+                          100,
+                          Math.round(
+                            (activeMigration.progress.processed /
+                              activeMigration.progress.total) *
+                              100,
+                          ),
+                        )}%`
+                      : "..."}
                   </span>
                 )}
               </button>
