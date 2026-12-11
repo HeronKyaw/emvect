@@ -1,7 +1,7 @@
 <div align="center">
   <img src="installer/icons/128x128.png" width="84" height="84" alt="Emvect logo" />
   <h1>Emvect</h1>
-  <p><strong>Zero-Docker native vector database manager, runtime supervisor, and multi-engine explorer.</strong></p>
+  <p><strong>Native vector database manager, runtime supervisor, and multi-engine explorer.</strong></p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg" alt="Platform: Windows x64" />
@@ -18,7 +18,7 @@
   </p>
 </div>
 
-Emvect installs, runs, monitors, and explores local and remote vector databases natively on Windows—without Docker Desktop or heavy Electron runtimes. Built with Tauri v2, Rust, and React 19, it stays local-first with zero telemetry and stores API credentials strictly in the OS keyring.
+Emvect installs, runs, monitors, and explores local and remote vector databases natively—without container VMs or heavy browser-based desktop runtimes. Built with Tauri v2, Rust, and React 19, it stays local-first with zero telemetry and stores API credentials strictly in the OS keyring.
 
 ---
 

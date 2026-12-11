@@ -822,7 +822,7 @@ export function EngineCatalog({
             )}
           </>
         }
-        description={`Download, SHA-256 verify, and install native vector database engines with zero Docker overhead. ${installedEngines.length} runtime version(s) installed.`}
+        description={`Download, SHA-256 verify, and install native vector database engines with zero container overhead. ${installedEngines.length} runtime version(s) installed.`}
         actions={
           <Button
             type="button"

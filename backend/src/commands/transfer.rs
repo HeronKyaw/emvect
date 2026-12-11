@@ -865,7 +865,7 @@ mod tests {
             VectorRecord {
                 id: "r2".to_string(),
                 payload: json!({"category": "blog"}),
-                document: Some("Zero Docker runtime".to_string()),
+                document: Some("Zero container runtime".to_string()),
                 vector: Some(vec![0.4, 0.5, 0.6]),
                 score: None,
             },

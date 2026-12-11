@@ -40,7 +40,7 @@ const PREVIEW_CATALOG: CatalogEngineView[] = [
     engine_type: "chroma",
     display_name: "Chroma",
     description:
-      "Standalone Rust CLI server for Chroma local vector collections with zero Python or Docker dependencies.",
+      "Standalone Rust CLI server for Chroma local vector collections with zero Python or container dependencies.",
     tier: 1,
     embedded: false,
     runtime_kind: "native",

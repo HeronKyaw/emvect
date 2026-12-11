@@ -297,7 +297,7 @@ export function StatusBar() {
         )}
       </div>
 
-      {/* Right: Docker-Style Host & Managed DB Resource Cluster */}
+      {/* Right: Host & Managed DB Resource Cluster */}
       <div className="flex items-center gap-2">
         <button
           type="button"

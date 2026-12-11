@@ -9,7 +9,7 @@ Emvect supports **Tier 1** locally managed or embedded engines and **Tier 2** re
 | Engine | Binary / Mechanism | Default Ports | Health Probe | Notes |
 | --- | --- | --- | --- | --- |
 | **Qdrant** | `qdrant.exe` | HTTP `6333`, gRPC `6334` | `GET /healthz` | Generates isolated `config/qdrant.yaml` with local storage & snapshots paths; honors `log_level` & `enable_cors` config JSON overrides. |
-| **Chroma** | `chroma.exe run` | HTTP `8000` | `GET /api/v2/heartbeat` | Standalone Rust CLI binary (`telemetry: false` snapshot written to `config/chroma.json`), zero Python/Docker required. Uses Chroma v2 REST API (`/api/v2/tenants/default_tenant/databases/default_database/collections`). |
+| **Chroma** | `chroma.exe run` | HTTP `8000` | `GET /api/v2/heartbeat` | Standalone Rust CLI binary (`telemetry: false` snapshot written to `config/chroma.json`), zero Python/container runtime required. Uses Chroma v2 REST API (`/api/v2/tenants/default_tenant/databases/default_database/collections`). |
 | **PostgreSQL + pgvector** | `pgsql/bin/postgres.exe` + `vector.dll` | TCP `5432` | PostgreSQL `SELECT 1` (`tokio-postgres`) | Automatically initializes a UTF-8 cluster via `initdb` on first start, configures low-RAM defaults (`postgresql.auto.conf`), ensures `CREATE EXTENSION IF NOT EXISTS vector`, and stops cleanly via `pg_ctl stop -m fast`. |
 | **LanceDB (Embedded)** | Zero-daemon local reader | None | In-process directory check | Opens `.lance` table directories (`_versions/*.manifest` + Arrow/Lance storage) directly with `0 MB` background daemon RAM. |
 | **Meilisearch** | `meilisearch.exe` | HTTP `7700` | `GET /health` | Single-binary Rust hybrid search engine configured with `userProvided` HNSW vector embedders and `--no-analytics`. |

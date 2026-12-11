@@ -212,7 +212,7 @@ export function OnboardingPage() {
               >
                 Your native command center for running local vector databases,
                 exploring collections, testing semantic search, and projecting
-                high-dimensional embeddings—with zero Docker required.
+                high-dimensional embeddings—with zero containers required.
               </p>
 
               <div
@@ -220,7 +220,7 @@ export function OnboardingPage() {
                 style={{ animationDelay: "240ms" }}
               >
                 {[
-                  { icon: Boxes, label: "Zero-Docker Engines" },
+                  { icon: Boxes, label: "Native Binary Engines" },
                   { icon: Database, label: "Vector Explorer" },
                   { icon: Search, label: "Semantic Search" },
                   { icon: ScatterChart, label: "3D Embedding Maps" },
@@ -258,7 +258,7 @@ export function OnboardingPage() {
                   {
                     icon: Boxes,
                     accent: "text-[var(--accent-primary)]",
-                    title: "Zero-Docker Local Runtimes",
+                    title: "Zero-Container Local Runtimes",
                     desc: "Download and supervise native Qdrant, Chroma, pgvector, LanceDB, SQLite-vec, and DuckDB instances with live CPU/RAM telemetry and idle auto-stop.",
                     delay: "40ms",
                   },

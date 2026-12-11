@@ -235,7 +235,7 @@ export function ServicesDashboard({
             </span>
           </>
         }
-        description="Native vector DB instances supervised without Docker or flashing console windows."
+        description="Native vector DB instances supervised without containers or flashing console windows."
         actions={
           <>
             {runningCount > 0 && (

@@ -1,6 +1,6 @@
 # Emvect Roadmap
 
-Emvect is a zero-Docker native vector database manager, runtime supervisor, and multi-engine explorer built with Tauri v2, Rust, and React 19.
+Emvect is a native vector database manager, runtime supervisor, and multi-engine explorer built with Tauri v2, Rust, and React 19.
 
 ---
 
