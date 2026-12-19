@@ -79,6 +79,37 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
         .map_err(|e| format!("Failed to open URL in browser: {}", e))
 }
 
+/// Returns `true` when the current process is running inside a packaged MSIX / Microsoft Store app.
+pub fn is_msix_package() -> bool {
+    const ERROR_SUCCESS: i32 = 0;
+    const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentPackageFullName(
+            package_full_name_length: *mut u32,
+            package_full_name: *mut u16,
+        ) -> i32;
+    }
+
+    let mut length: u32 = 0;
+    // SAFETY: Passing a null buffer with length 0 is the documented way to query
+    // whether the current process has package identity.
+    let rc = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
+    rc == ERROR_SUCCESS || rc == ERROR_INSUFFICIENT_BUFFER
+}
+
+/// Opens a Microsoft Store product page using the `ms-windows-store://` protocol.
+pub fn open_microsoft_store_product(product_id: &str) -> Result<(), String> {
+    let uri = format!("ms-windows-store://pdp/?productid={product_id}");
+    let mut cmd = std::process::Command::new("rundll32.exe");
+    cmd.args(["url.dll,FileProtocolHandler", &uri]);
+    configure_std_command(&mut cmd);
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to open Microsoft Store: {}", e))
+}
+
 pub fn keyring_backend_name() -> &'static str {
     "Windows Credential Manager"
 }

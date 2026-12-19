@@ -444,13 +444,17 @@ export function AboutUpdatesPanel() {
                 size="sm"
                 disabled={downloadingUpdate || installingUpdate}
                 onClick={() =>
-                  void (readyToInstall
-                    ? installDownloadedUpdate()
-                    : downloadUpdate())
+                  void (availableUpdate.managed_by_store
+                    ? downloadUpdate()
+                    : readyToInstall
+                      ? installDownloadedUpdate()
+                      : downloadUpdate())
                 }
               >
                 {downloadingUpdate || installingUpdate ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : availableUpdate.managed_by_store ? (
+                  <ExternalLink className="h-3.5 w-3.5" />
                 ) : readyToInstall ? (
                   <RotateCw className="h-3.5 w-3.5" />
                 ) : (
@@ -462,9 +466,11 @@ export function AboutUpdatesPanel() {
                     : "Downloading..."
                   : installingUpdate
                     ? "Installing..."
-                    : readyToInstall
-                      ? "Install & Restart"
-                      : `Update to v${availableUpdate.version}`}
+                    : availableUpdate.managed_by_store
+                      ? "Update in Microsoft Store"
+                      : readyToInstall
+                        ? "Install & Restart"
+                        : `Update to v${availableUpdate.version}`}
               </Button>
             )}
           </div>

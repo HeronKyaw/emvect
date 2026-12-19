@@ -14,6 +14,8 @@ pub const UPDATE_CHANNEL_SETTING_KEY: &str = "update_channel";
 pub const PRERELEASE_TNC_VERSION_KEY: &str = "prerelease_tnc_accepted_version";
 pub const PRERELEASE_TNC_ACCEPTED_AT_KEY: &str = "prerelease_tnc_accepted_at";
 pub const UPDATE_DOWNLOAD_PROGRESS_EVENT: &str = "emvect://update-download-progress";
+pub const MICROSOFT_STORE_PRODUCT_ID: &str = "9MXK961P82BR";
+pub const MICROSOFT_STORE_URL: &str = "ms-windows-store://pdp/?productid=9MXK961P82BR";
 
 #[cfg(desktop)]
 pub struct PendingAppUpdate {
@@ -31,6 +33,8 @@ pub struct AppUpdateInfo {
     pub body: Option<String>,
     pub is_prerelease: bool,
     pub channel: String,
+    pub managed_by_store: bool,
+    pub store_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -283,6 +287,7 @@ pub async fn check_for_app_update(
         };
 
         let is_prerelease = is_prerelease_version(&update.version);
+        let managed_by_store = crate::platform::is_msix_package();
         let info = AppUpdateInfo {
             version: update.version.clone(),
             current_version: update.current_version.clone(),
@@ -290,6 +295,8 @@ pub async fn check_for_app_update(
             body: update.body.clone(),
             is_prerelease,
             channel: channel.clone(),
+            managed_by_store,
+            store_url: managed_by_store.then(|| MICROSOFT_STORE_URL.to_string()),
         };
 
         let same_version_already_downloaded = guard
@@ -322,6 +329,10 @@ pub async fn download_app_update(
 
     #[cfg(desktop)]
     {
+        if crate::platform::is_msix_package() {
+            return crate::platform::open_microsoft_store_product(MICROSOFT_STORE_PRODUCT_ID);
+        }
+
         let update = {
             let guard = state.pending_update.lock().await;
             let Some(pending) = guard.as_ref() else {
@@ -390,6 +401,10 @@ pub async fn install_app_update(
 
     #[cfg(desktop)]
     {
+        if crate::platform::is_msix_package() {
+            return crate::platform::open_microsoft_store_product(MICROSOFT_STORE_PRODUCT_ID);
+        }
+
         let (update, bytes) = {
             let mut guard = state.pending_update.lock().await;
             let Some(pending) = guard.as_mut() else {

@@ -1,4 +1,4 @@
-import { DownloadCloud, RotateCw, Sparkles, X } from "lucide-react";
+import { DownloadCloud, ExternalLink, RotateCw, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -46,6 +46,7 @@ export function UpdateBanner() {
   }
 
   const isReady = phase === "ready";
+  const isStoreManaged = Boolean(availableUpdate.managed_by_store);
   const summary = extractReleaseSummary(releaseNotes ?? availableUpdate.body ?? null);
 
   return (
@@ -89,7 +90,9 @@ export function UpdateBanner() {
           size="sm"
           className="h-6 px-2.5 text-[11px]"
           onClick={() => {
-            if (isReady) {
+            if (isStoreManaged) {
+              void downloadUpdate();
+            } else if (isReady) {
               void installDownloadedUpdate();
             } else {
               toast.info(
@@ -100,7 +103,12 @@ export function UpdateBanner() {
             }
           }}
         >
-          {isReady ? (
+          {isStoreManaged ? (
+            <>
+              <ExternalLink className="h-3 w-3" />
+              Update in Store
+            </>
+          ) : isReady ? (
             <>
               <RotateCw className="h-3 w-3" />
               Install &amp; Restart

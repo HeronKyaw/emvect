@@ -16,6 +16,8 @@ export interface AppUpdateInfo {
   body: string | null;
   is_prerelease: boolean;
   channel: UpdateChannel;
+  managed_by_store?: boolean;
+  store_url?: string | null;
 }
 
 export type UpdateDownloadProgressEvent =

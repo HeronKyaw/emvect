@@ -209,6 +209,21 @@ export const useUpdaterStore = create<UpdaterStoreState>((set, get) => ({
     const { availableUpdate, phase } = get();
     if (!availableUpdate || phase !== "available") return;
 
+    if (availableUpdate.managed_by_store) {
+      try {
+        await downloadAppUpdate();
+        toast.info(
+          "Opening Microsoft Store",
+          `Update Emvect to v${availableUpdate.version} directly from Microsoft Store.`,
+        );
+      } catch (err: unknown) {
+        const msg = formatUserError(err);
+        set({ error: msg });
+        toast.error("Unable to open Microsoft Store", msg);
+      }
+      return;
+    }
+
     set({
       phase: "downloading",
       error: null,

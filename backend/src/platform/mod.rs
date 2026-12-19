@@ -133,6 +133,35 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
     os_impl::open_external_url(valid)
 }
 
+/// Returns `true` when the app is running as a Microsoft Store (MSIX) package on Windows.
+pub fn is_msix_package() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        os_impl::is_msix_package()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// Opens the Microsoft Store product page for the given Store Product ID.
+pub fn open_microsoft_store_product(product_id: &str) -> Result<(), String> {
+    let trimmed = product_id.trim();
+    if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Invalid Microsoft Store product ID".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        os_impl::open_microsoft_store_product(trimmed)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let web_url = format!("https://apps.microsoft.com/detail/{trimmed}");
+        open_external_url(&web_url)
+    }
+}
+
 /// Returns the human-readable OS credential store name used by `keyring`.
 pub fn keyring_backend_name() -> &'static str {
     os_impl::keyring_backend_name()
