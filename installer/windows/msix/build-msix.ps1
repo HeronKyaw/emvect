@@ -11,7 +11,7 @@
 
 param(
     [switch]$SkipBuild,
-    [int]$Revision = 0
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,11 +40,12 @@ if (-not (Test-Path $ExePath)) {
 }
 
 $TauriConf = Get-Content -Raw -Path $TauriConfPath | ConvertFrom-Json
-$RawVersion = [string]$TauriConf.version
+$RawVersion = if ($Version) { $Version } else { [string]$TauriConf.version }
 $BaseVersion = ($RawVersion -split "-")[0]
 $Parts = $BaseVersion.Split(".")
 while ($Parts.Count -lt 3) { $Parts += "0" }
-$MsixVersion = "$($Parts[0]).$($Parts[1]).$($Parts[2]).$Revision"
+# Microsoft Store reserves the 4th (revision) digit and requires it to be 0.
+$MsixVersion = "$($Parts[0]).$($Parts[1]).$($Parts[2]).0"
 
 Write-Host "Packaging Emvect MSIX version $MsixVersion..." -ForegroundColor Cyan
 
