@@ -10,7 +10,8 @@
 #>
 
 param(
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [int]$Revision = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,12 +23,12 @@ $SourceIconPath = Join-Path $RepoRoot "installer\icons\icon.png"
 $ExePath = Join-Path $RepoRoot "backend\target\release\emvect.exe"
 
 if (-not $SkipBuild) {
-    Write-Host "Building frontend and Tauri release binary..." -ForegroundColor Cyan
+    Write-Host "Building frontend and Tauri release binary (custom-protocol embedded assets)..." -ForegroundColor Cyan
     Push-Location $RepoRoot
     try {
         npm --prefix frontend run build
         if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
-        cargo build --release --manifest-path backend/Cargo.toml
+        cargo build --release --manifest-path backend/Cargo.toml --features tauri/custom-protocol
         if ($LASTEXITCODE -ne 0) { throw "Rust release build failed." }
     } finally {
         Pop-Location
@@ -43,7 +44,7 @@ $RawVersion = [string]$TauriConf.version
 $BaseVersion = ($RawVersion -split "-")[0]
 $Parts = $BaseVersion.Split(".")
 while ($Parts.Count -lt 3) { $Parts += "0" }
-$MsixVersion = "$($Parts[0]).$($Parts[1]).$($Parts[2]).0"
+$MsixVersion = "$($Parts[0]).$($Parts[1]).$($Parts[2]).$Revision"
 
 Write-Host "Packaging Emvect MSIX version $MsixVersion..." -ForegroundColor Cyan
 
@@ -86,6 +87,13 @@ Save-ResizedPng -Src $SourceIconPath -Dst (Join-Path $AssetsDir "Square44x44Logo
 Save-ResizedPng -Src $SourceIconPath -Dst (Join-Path $AssetsDir "Square150x150Logo.png") -Width 150 -Height 150
 Save-ResizedPng -Src $SourceIconPath -Dst (Join-Path $AssetsDir "Wide310x150Logo.png") -Width 310 -Height 150
 
+# Unplated target-size icons prevent Windows from drawing an accent-colored square plate behind the taskbar icon
+foreach ($sz in @(16, 24, 32, 48, 256)) {
+    Save-ResizedPng -Src $SourceIconPath -Dst (Join-Path $AssetsDir "Square44x44Logo.targetsize-$sz.png") -Width $sz -Height $sz
+    Save-ResizedPng -Src $SourceIconPath -Dst (Join-Path $AssetsDir "Square44x44Logo.altform-unplated_targetsize-$sz.png") -Width $sz -Height $sz
+    Save-ResizedPng -Src $SourceIconPath -Dst (Join-Path $AssetsDir "Square44x44Logo.altform-lightunplated_targetsize-$sz.png") -Width $sz -Height $sz
+}
+
 # Locate makeappx.exe from Windows SDK
 $MakeAppx = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction SilentlyContinue |
     Sort-Object FullName -Descending |
@@ -100,7 +108,7 @@ if (-not $MakeAppx) {
     throw "makeappx.exe not found. Install the Windows 10/11 SDK (via Visual Studio Installer or winget install Microsoft.WindowsSDK)."
 }
 
-$OutMsix = Join-Path $OutputDir "Emvect_${BaseVersion}_x64.msix"
+$OutMsix = Join-Path $OutputDir "Emvect_${MsixVersion}_x64.msix"
 if (Test-Path $OutMsix) { Remove-Item -Force $OutMsix }
 
 & $MakeAppx pack /d $StageDir /p $OutMsix /o
